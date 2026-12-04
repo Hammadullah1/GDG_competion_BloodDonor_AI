@@ -1,153 +1,190 @@
-"""Seed Firestore with 20 made-up children, 40 made-up donors, and sample slots."""
+"""Seed Firestore with realistic demo data for Fatimid Thalassemia Centre, Karachi.
+
+All patient and donor names are completely made up.
+Run with: python -m scripts.seed --clear
+"""
 
 import argparse
-from datetime import date, timedelta
+import os
+import random
+from datetime import date, datetime, timedelta, timezone
 from app.db import get_db
 
-# 4 placeholder slots where you should put your Twilio-verified phone numbers
-# e.g. VERIFIED_PHONE_1=+923001234567 or edit these directly before running seed.
+# Replace with your Twilio-verified phone numbers (or set VERIFIED_PHONE_1..4 env vars).
+# All 4 are O- with 120d since last donation and 5/5 response rate so they rank #1 for the O- demo gap.
 VERIFIED_DONOR_SLOTS = [
     {
         "id": "donor_verified_1",
-        "name": "Tariq Mahmood (Verified 1)",
-        "phone": "+923000000001",  # REPLACE WITH VERIFIED PHONE 1
+        "name": "Tariq Mahmood",
+        "phone": os.getenv("VERIFIED_PHONE_1", "+923000000001"),
         "blood_group": "O-",
-        "city": "Karachi",
-        "days_since_donation": 140,
+        "city": "Gulshan, Karachi",
+        "days_since_donation": 120,
         "consent": True,
-        "times_called": 3,
-        "times_said_yes": 3,
+        "times_called": 5,
+        "times_said_yes": 5,
         "days_since_called": 30,
     },
     {
         "id": "donor_verified_2",
-        "name": "Saadullah Khan (Verified 2)",
-        "phone": "+923000000002",  # REPLACE WITH VERIFIED PHONE 2
+        "name": "Sanaullah Khan",
+        "phone": os.getenv("VERIFIED_PHONE_2", "+923000000002"),
         "blood_group": "O-",
-        "city": "Karachi",
+        "city": "North Nazimabad, Karachi",
         "days_since_donation": 120,
         "consent": True,
-        "times_called": 4,
-        "times_said_yes": 3,
-        "days_since_called": 21,
+        "times_called": 5,
+        "times_said_yes": 5,
+        "days_since_called": 25,
     },
     {
         "id": "donor_verified_3",
-        "name": "Hira Siddiqui (Verified 3)",
-        "phone": "+923000000003",  # REPLACE WITH VERIFIED PHONE 3
-        "blood_group": "B+",
-        "city": "Karachi",
-        "days_since_donation": 110,
+        "name": "Hira Siddiqui",
+        "phone": os.getenv("VERIFIED_PHONE_3", "+923000000003"),
+        "blood_group": "O-",
+        "city": "Clifton, Karachi",
+        "days_since_donation": 120,
         "consent": True,
-        "times_called": 2,
-        "times_said_yes": 2,
-        "days_since_called": 15,
+        "times_called": 5,
+        "times_said_yes": 5,
+        "days_since_called": 20,
     },
     {
         "id": "donor_verified_4",
-        "name": "Usman Qureshi (Verified 4)",
-        "phone": "+923000000004",  # REPLACE WITH VERIFIED PHONE 4
-        "blood_group": "A+",
-        "city": "Karachi",
-        "days_since_donation": 100,
+        "name": "Usman Qureshi",
+        "phone": os.getenv("VERIFIED_PHONE_4", "+923000000004"),
+        "blood_group": "O-",
+        "city": "DHA, Karachi",
+        "days_since_donation": 120,
         "consent": True,
-        "times_called": 1,
-        "times_said_yes": 1,
-        "days_since_called": 14,
+        "times_called": 5,
+        "times_said_yes": 5,
+        "days_since_called": 18,
     },
 ]
 
-MADE_UP_CHILDREN = [
-    ("Ayaan Raza", "O-", 14, 1, 2),
-    ("Zoya Fatima", "O-", 21, 2, 1),
-    ("Hamza Ali", "B+", 14, 1, 2),
-    ("Mahnoor Tariq", "A+", 21, 3, 1),
-    ("Bilal Ahmed", "O+", 14, 4, 2),
-    ("Haniya Noor", "AB+", 28, 5, 1),
-    ("Zainab Malik", "B-", 21, 6, 1),
-    ("Rayyan Sheikh", "A-", 14, 7, 1),
-    ("Eshal Kamran", "O-", 21, 8, 2),
-    ("Umar Farooq", "B+", 14, 9, 1),
-    ("Inaya Javed", "A+", 21, 10, 2),
-    ("Mustafa Hassan", "O+", 14, 11, 1),
-    ("Anumta Zahid", "AB-", 28, 12, 1),
-    ("Saifullah Baig", "B+", 21, 13, 1),
-    ("Hareem Iqbal", "O+", 14, 3, 1),
-    ("Daniyal Mirza", "A+", 21, 5, 1),
-    ("Sanaullah Yousuf", "B-", 28, 7, 1),
-    ("Mehwish Akram", "O-", 14, 10, 1),
-    ("Arham Siddiqui", "A-", 21, 12, 1),
-    ("Roha Nadeem", "AB+", 28, 14, 1),
+KARACHI_AREAS = [
+    "Gulshan",
+    "North Nazimabad",
+    "Clifton",
+    "Korangi",
+    "Saddar",
+    "Malir",
+    "DHA",
+    "Gulistan-e-Jauhar",
 ]
 
-MADE_UP_DONORS_36 = [
-    # O- donors (include mix of eligible, recent <90d, and recently called)
-    ("Kamran Abbas", "O-", "Karachi", 180, True, 5, 4, 20),
-    ("Nadia Hussain", "O-", "Karachi", 95, True, 2, 1, 10),
-    ("Faisal Rehman", "O-", "Karachi", 45, True, 3, 2, 15),   # ineligible (<90d)
-    ("Saima Pervez", "O-", "Lahore", 130, True, 4, 2, 3),     # called <7d ago
-    # O+ donors
-    ("Imran Qadir", "O+", "Karachi", 150, True, 6, 5, 25),
-    ("Ayesha Nawaz", "O+", "Karachi", 110, True, 3, 2, 12),
-    ("Waqas Gillani", "O+", "Karachi", 92, True, 2, 1, 18),
-    ("Farah Deeba", "O+", "Karachi", 60, True, 1, 1, 60),     # ineligible (<90d)
-    ("Asadullah Jan", "O+", "Islamabad", 200, False, 1, 0, 90),  # consent=False
-    # B+ donors
-    ("Shahid Afridi Jr", "B+", "Karachi", 160, True, 4, 4, 30),
-    ("Komal Rizvi", "B+", "Karachi", 105, True, 3, 2, 14),
-    ("Noman Ijaz", "B+", "Karachi", 91, True, 5, 2, 22),
-    ("Sadia Imam", "B+", "Karachi", 30, True, 2, 2, 30),      # ineligible (<90d)
-    ("Junaid Jamshed", "B+", "Lahore", 145, True, 3, 1, 2),   # called <7d ago
-    # B- donors
-    ("Taimoor Bajwa", "B-", "Karachi", 175, True, 3, 3, 28),
-    ("Hina Altaf", "B-", "Karachi", 115, True, 2, 1, 19),
-    ("Rizwan Butt", "B-", "Karachi", 80, True, 1, 1, 80),     # ineligible (<90d)
-    ("Zoya Nasir", "B-", "Karachi", 210, True, 4, 2, 40),
-    # A+ donors
-    ("Fahad Mustafa", "A+", "Karachi", 135, True, 5, 4, 21),
-    ("Mahira Khanam", "A+", "Karachi", 98, True, 2, 2, 16),
-    ("Ahsan Khan", "A+", "Karachi", 125, True, 4, 1, 35),
-    ("Sajal Aly", "A+", "Karachi", 50, True, 2, 1, 50),       # ineligible (<90d)
-    ("Hamayun Saeed", "A+", "Karachi", 190, False, 0, 0, None),  # consent=False
-    # A- donors
-    ("Sheheryar Munawar", "A-", "Karachi", 155, True, 3, 3, 24),
-    ("Maya Ali", "A-", "Karachi", 102, True, 2, 1, 11),
-    ("Bilal Ashraf", "A-", "Karachi", 94, True, 4, 2, 15),
-    ("Urwa Hocane", "A-", "Karachi", 70, True, 1, 1, 70),     # ineligible (<90d)
-    # AB+ donors
-    ("Osman Khalid", "AB+", "Karachi", 165, True, 3, 2, 27),
-    ("Kubra Khan", "AB+", "Karachi", 112, True, 2, 2, 14),
-    ("Gohar Rasheed", "AB+", "Karachi", 95, True, 1, 0, 20),
-    ("Mawra Hussain", "AB+", "Lahore", 140, True, 2, 1, 5),   # called <7d ago
-    # AB- donors
-    ("Adnan Siddiqui", "AB-", "Karachi", 185, True, 4, 3, 33),
-    ("Yumna Zaidi", "AB-", "Karachi", 120, True, 2, 2, 18),
-    ("Wahaj Ali", "AB-", "Karachi", 99, True, 3, 1, 25),
-    ("Durefishan Saleem", "AB-", "Karachi", 40, True, 1, 1, 40),  # ineligible (<90d)
-    ("Affan Waheed", "AB-", "Karachi", None, True, 0, 0, None),   # never donated -> eligible
+# 30 made-up children: B+ 9 (30%), O+ 8 (27%), A+ 7 (23%), AB+ 2 (7%), Negatives 4 (13%: 2 O-, 1 A-, 1 B-)
+# Format: (name, age, blood_group, interval_days, days_ahead, units_needed)
+CHILDREN_DATA = [
+    # Guaranteed 2-unit O- gap in 3 days (days_ahead=3, 0 booked slots)
+    ("Ayaan Raza", 6, "O-", 14, 3, 1),
+    ("Zoya Fatima", 9, "O-", 21, 3, 1),
+    # Guaranteed smaller gaps later in the 14 days (A- on day 6, B+ on day 8 & day 11)
+    ("Rayyan Sheikh", 5, "A-", 14, 6, 2),
+    ("Hamza Ali", 11, "B+", 14, 8, 2),
+    ("Umar Farooq", 4, "B+", 14, 11, 1),
+    # Covered / mixed days across 0..13
+    ("Mahnoor Tariq", 7, "B+", 21, 0, 1),
+    ("Bilal Ahmed", 12, "O+", 14, 0, 1),
+    ("Haniya Noor", 3, "A+", 21, 1, 1),
+    ("Zainab Malik", 14, "B+", 14, 1, 1),
+    ("Eshal Kamran", 8, "O+", 21, 2, 1),
+    ("Inaya Javed", 10, "A+", 21, 2, 1),
+    ("Mustafa Hassan", 15, "O+", 14, 4, 1),
+    ("Anumta Zahid", 6, "B+", 28, 4, 1),
+    ("Saifullah Baig", 13, "A+", 21, 5, 1),
+    ("Hareem Iqbal", 2, "O+", 14, 5, 1),
+    ("Daniyal Mirza", 16, "AB+", 28, 6, 1),
+    ("Sanaullah Yousuf", 9, "B-", 28, 7, 1),
+    ("Mehwish Akram", 7, "O+", 14, 7, 1),
+    ("Arham Siddiqui", 11, "A+", 21, 9, 1),
+    ("Roha Nadeem", 4, "AB+", 28, 9, 1),
+    ("Taha Mahmood", 10, "B+", 14, 10, 1),
+    ("Areeba Khan", 8, "O+", 21, 10, 1),
+    ("Huzaifa Tariq", 12, "A+", 14, 11, 1),
+    ("Minahil Asif", 5, "B+", 21, 12, 1),
+    ("Zainul Abideen", 14, "O+", 14, 12, 1),
+    ("Fajar Saleem", 3, "A+", 28, 13, 1),
+    ("Shayan Raza", 11, "B+", 21, 13, 1),
+    ("Maham Waqar", 6, "O+", 14, 1, 1),
+    ("Affan Khalid", 15, "A+", 21, 4, 1),
+    ("Noorul Ain", 8, "B+", 28, 5, 1),
 ]
+
+FIRST_NAMES = [
+    "Kamran", "Nadia", "Faisal", "Saima", "Imran", "Ayesha", "Waqas", "Farah",
+    "Asad", "Shahid", "Komal", "Noman", "Sadia", "Junaid", "Taimoor", "Hina",
+    "Rizwan", "Zoya", "Fahad", "Mahira", "Ahsan", "Sajal", "Humayun", "Sheheryar",
+    "Maya", "Bilal", "Urwa", "Osman", "Kubra", "Gohar", "Mawra", "Adnan",
+    "Yumna", "Wahaj", "Durefishan", "Affan", "Salman", "Iqra", "Yasir", "Kinza",
+]
+LAST_NAMES = [
+    "Abbas", "Hussain", "Rehman", "Pervez", "Qadir", "Nawaz", "Gillani", "Siddiqui",
+    "Qureshi", "Rizvi", "Ijaz", "Bajwa", "Altaf", "Butt", "Nasir", "Mustafa",
+    "Khan", "Malik", "Sheikh", "Mirza", "Javed", "Farooq", "Zaidi", "Saleem",
+]
+
+DONOR_BLOOD_WEIGHTS = (
+    ["B+"] * 22
+    + ["O+"] * 21
+    + ["A+"] * 16
+    + ["AB+"] * 6
+    + ["O-"] * 4
+    + ["A-"] * 3
+    + ["B-"] * 2
+    + ["AB-"] * 2
+)
+
+SAMPLE_TRANSCRIPTS = {
+    "booked": (
+        "AI: Assalam o alaikum, main BloodBank AI hoon, ek AI assistant, Fatimid Thalassemia Centre Karachi ki taraf se. "
+        "Ek bachay ko khoon chahiye. Kya aap donate kar sakte hain?\n"
+        "Donor: Walaikum assalam, ji bilkul main aa sakta hoon.\n"
+        "AI: Shukriya! Kya aapko is haftay bukhar ya koi bimari rahi hai aur kya aapka wazan 50 kg se zyada hai?\n"
+        "Donor: Ji koi bimari nahi aur wazan 72 kg hai.\n"
+        "AI: Zabardast. Subah 10 baje ya dopehar 2 baje ka slot behtar rahega?\n"
+        "Donor: Subah 10 baje book kar dein.\n"
+        "AI: Aapka 10:00 AM ka slot book ho gaya hai. Allah aapko jaza de, Khuda hafiz."
+    ),
+    "declined": (
+        "AI: Assalam o alaikum, main BloodBank AI hoon, ek AI assistant, Fatimid Thalassemia Centre Karachi ki taraf se. "
+        "Ek bachay ko khoon chahiye. Kya aap donate kar sakte hain?\n"
+        "Donor: Walaikum assalam, maazrat main is haftay Karachi se bahar hoon.\n"
+        "AI: Koi baat nahi, aapka waqt dene ka shukriya. Khuda hafiz."
+    ),
+    "ineligible": (
+        "AI: Assalam o alaikum, main BloodBank AI hoon, ek AI assistant, Fatimid Thalassemia Centre Karachi ki taraf se. "
+        "Kya aap donate kar sakte hain?\n"
+        "Donor: Ji main dena chahta hoon lekin pichlay mahinay hi donate kiya tha.\n"
+        "AI: Sehat ke liye 90 din ka waqfa zaroori hai, is liye abhi aap aaraam karein. Shukriya, Khuda hafiz."
+    ),
+    "no_answer": "AI: (Call rang 25 seconds — no answer)",
+}
 
 
 def _clear_collection(db, name: str) -> None:
-    docs = db.collection(name).stream()
-    for doc in docs:
+    for doc in db.collection(name).stream():
         doc.reference.delete()
 
 
 def seed(clear: bool = False) -> dict:
     db = get_db()
+    rng = random.Random(2026)
     today = date.today()
+    now_utc = datetime.now(timezone.utc)
 
     if clear:
         for col in ("children", "donors", "slots", "calls", "plan_runs"):
             _clear_collection(db, col)
 
-    # 1. Seed 20 children
-    for idx, (name, bg, interval, days_ahead, units) in enumerate(MADE_UP_CHILDREN, start=1):
+    # 1. Seed 30 children
+    for idx, (name, age, bg, interval, days_ahead, units) in enumerate(CHILDREN_DATA, start=1):
         next_dt = today + timedelta(days=days_ahead)
         last_dt = next_dt - timedelta(days=interval)
         db.collection("children").document(f"child_{idx:02d}").set({
             "name": name,
+            "age": age,
             "blood_group": bg,
             "interval_days": interval,
             "last_transfusion": last_dt.isoformat(),
@@ -155,7 +192,7 @@ def seed(clear: bool = False) -> dict:
             "units_needed": units,
         })
 
-    # 2. Seed 40 donors (4 verified slots + 36 made-up donors)
+    # 2. Seed 80 donors (4 verified O- slots + 76 synthetic Karachi donors)
     for item in VERIFIED_DONOR_SLOTS:
         last_don = (today - timedelta(days=item["days_since_donation"])).isoformat()
         last_call = (today - timedelta(days=item["days_since_called"])).isoformat()
@@ -171,39 +208,96 @@ def seed(clear: bool = False) -> dict:
             "last_called": last_call,
         })
 
-    for idx, (name, bg, city, days_don, consent, called, yes, days_call) in enumerate(
-        MADE_UP_DONORS_36, start=1
-    ):
-        last_don = (today - timedelta(days=days_don)).isoformat() if days_don is not None else None
-        last_call = (today - timedelta(days=days_call)).isoformat() if days_call is not None else None
-        db.collection("donors").document(f"donor_{idx:02d}").set({
+    synthetic_donors = []
+    for idx in range(1, 77):
+        name = f"{FIRST_NAMES[(idx - 1) % len(FIRST_NAMES)]} {LAST_NAMES[(idx * 3) % len(LAST_NAMES)]}"
+        bg = DONOR_BLOOD_WEIGHTS[idx - 1]
+        area = KARACHI_AREAS[idx % len(KARACHI_AREAS)]
+        days_don = rng.randint(30, 200)
+        called = rng.randint(0, 6)
+        # Keep synthetic O- donors strictly below 1.0 response rate so VERIFIED_DONOR_SLOTS rank #1
+        if bg == "O-":
+            called = max(called, 3)
+            yes = rng.randint(1, called - 1)
+        else:
+            yes = rng.randint(0, called)
+        days_call = rng.randint(2, 45) if called > 0 else None
+        consent = (idx % 19 != 0)
+        donor_id = f"donor_{idx:02d}"
+        payload = {
             "name": name,
-            "phone": f"+92311{idx:07d}",
+            "phone": f"+92300000{1000 + idx:04d}",
             "blood_group": bg,
-            "city": city,
-            "last_donation": last_don,
+            "city": f"{area}, Karachi",
+            "last_donation": (today - timedelta(days=days_don)).isoformat(),
             "consent": consent,
             "times_called": called,
             "times_said_yes": yes,
-            "last_called": last_call,
+            "last_called": (today - timedelta(days=days_call)).isoformat() if days_call else None,
+        }
+        db.collection("donors").document(donor_id).set(payload)
+        synthetic_donors.append((donor_id, payload))
+
+    # 3. Seed 12 booked slots covering several children (leaving O- day 3, A- day 6, B+ day 8/11 open as gaps)
+    booked_children_indices = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18]
+    for s_idx, child_idx in enumerate(booked_children_indices, start=1):
+        _, _, bg, _, days_ahead, _ = CHILDREN_DATA[child_idx - 1]
+        slot_date = (today + timedelta(days=days_ahead)).isoformat()
+        donor_id, _ = synthetic_donors[(s_idx * 5) % len(synthetic_donors)]
+        db.collection("slots").document(f"slot_seed_{s_idx:02d}").set({
+            "date": slot_date,
+            "time": "10:00" if s_idx % 2 == 1 else "14:00",
+            "blood_group": bg,
+            "child_id": f"child_{child_idx:02d}",
+            "donor_id": donor_id,
+            "status": "booked",
         })
 
-    # 3. Seed a few pre-booked slots so calendar shows green/amber/red mix
-    sample_slots = [
-        ("slot_seed_1", (today + timedelta(days=1)).isoformat(), "10:00", "B+", "child_03", "donor_10", "booked"),
-        ("slot_seed_2", (today + timedelta(days=3)).isoformat(), "11:00", "O+", "child_15", "donor_05", "booked"),
-    ]
-    for sid, sdate, stime, sbg, cid, did, status in sample_slots:
-        db.collection("slots").document(sid).set({
-            "date": sdate,
-            "time": stime,
-            "blood_group": sbg,
-            "child_id": cid,
-            "donor_id": did,
-            "status": status,
+    # 4. Seed 25 past calls over the last 7 days
+    outcomes_pool = (
+        ["booked"] * 10
+        + ["declined"] * 7
+        + ["no_answer"] * 5
+        + ["ineligible"] * 3
+    )
+    rng.shuffle(outcomes_pool)
+    for c_idx, outcome in enumerate(outcomes_pool, start=1):
+        donor_id, donor_data = synthetic_donors[(c_idx * 3) % len(synthetic_donors)]
+        hours_ago = rng.randint(2, 7 * 24 - 1)
+        started = (now_utc - timedelta(hours=hours_ago)).isoformat()
+        duration = rng.randint(20, 55) if outcome != "no_answer" else 0
+        db.collection("calls").document(f"call_seed_{c_idx:02d}").set({
+            "donor_id": donor_id,
+            "donor_name": donor_data["name"],
+            "blood_group": donor_data["blood_group"],
+            "slot_id": f"slot_seed_{(c_idx % 12) + 1:02d}" if outcome == "booked" else None,
+            "started_at": started,
+            "outcome": outcome,
+            "transcript": SAMPLE_TRANSCRIPTS[outcome],
+            "summary": f"Historical {outcome} call",
+            "duration_s": duration,
         })
 
-    return {"children": len(MADE_UP_CHILDREN), "donors": 4 + len(MADE_UP_DONORS_36), "slots": len(sample_slots)}
+    # 5. Seed 5 past plan_runs
+    for r_idx in range(1, 6):
+        run_dt = (now_utc - timedelta(days=r_idx)).isoformat()
+        db.collection("plan_runs").document(f"run_seed_{r_idx:02d}").set({
+            "run_at": run_dt,
+            "gaps_found": [
+                {"date": (today - timedelta(days=r_idx - 1)).isoformat(), "blood_group": "B+", "units_short": 2},
+                {"date": (today + timedelta(days=r_idx)).isoformat(), "blood_group": "O+", "units_short": 1},
+            ],
+            "calls_placed": rng.randint(4, 9),
+            "slots_filled": rng.randint(2, 4),
+        })
+
+    return {
+        "children": len(CHILDREN_DATA),
+        "donors": len(VERIFIED_DONOR_SLOTS) + len(synthetic_donors),
+        "slots": len(booked_children_indices),
+        "calls": len(outcomes_pool),
+        "plan_runs": 5,
+    }
 
 
 if __name__ == "__main__":

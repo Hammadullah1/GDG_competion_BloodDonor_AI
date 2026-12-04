@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     twilio_auth_token: str = ""
     twilio_from_number: str = ""
     public_base_url: str = ""
-    centre_name: str = "Fatimid Thalassemia Centre"
+    centre_name: str = "Fatimid Thalassemia Centre, Karachi"
     plan_run_secret: str = ""
 
 

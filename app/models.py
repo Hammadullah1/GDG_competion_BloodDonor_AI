@@ -9,6 +9,7 @@ CallOutcome = Literal["booked", "declined", "no_answer", "ineligible", "reschedu
 class Child(BaseModel):
     id: Optional[str] = None
     name: str
+    age: Optional[int] = None
     blood_group: BloodGroup
     interval_days: int = Field(ge=7, le=60)
     last_transfusion: str  # YYYY-MM-DD
