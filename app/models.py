@@ -3,7 +3,7 @@ from pydantic import BaseModel, Field
 
 BloodGroup = Literal["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"]
 SlotStatus = Literal["open", "booked", "done", "no_show"]
-CallOutcome = Literal["booked", "declined", "no_answer", "ineligible", "reschedule", "in_progress"]
+CallOutcome = Literal["booked", "declined", "no_answer", "ineligible", "reschedule", "in_progress", "failed"]
 
 
 class Child(BaseModel):

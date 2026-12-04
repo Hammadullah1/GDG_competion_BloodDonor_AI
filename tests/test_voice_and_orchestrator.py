@@ -124,3 +124,51 @@ def test_orchestrator_retries_on_decline_then_books():
     assert result["slots_filled"] == 1
     assert result["gaps_found"][0]["flagged_red"] is False
     assert len(db.cols["plan_runs"]) == 1
+
+
+def test_orchestrator_continues_when_call_placement_raises():
+    db = FakeFirestore()
+    today = date(2026, 12, 4)
+    needed_date = (today + timedelta(days=2)).isoformat()
+
+    db.collection("children").document("c1").set({
+        "name": "Ayaan",
+        "blood_group": "O-",
+        "interval_days": 14,
+        "last_transfusion": (today - timedelta(days=12)).isoformat(),
+        "next_transfusion": needed_date,
+        "units_needed": 1,
+    })
+    db.collection("donors").document("d_unverified").set({
+        "name": "Unverified Donor",
+        "phone": "+923000000001",
+        "blood_group": "O-",
+        "city": "Karachi",
+        "consent": True,
+        "times_called": 5,
+        "times_said_yes": 5,
+    })
+    db.collection("donors").document("d_verified").set({
+        "name": "Verified Donor",
+        "phone": "+923000000002",
+        "blood_group": "O-",
+        "city": "Karachi",
+        "consent": True,
+        "times_called": 2,
+        "times_said_yes": 1,
+    })
+
+    def flaky_place(phone, donor_id, donor_name, blood_group, needed_date):
+        if donor_id == "d_unverified":
+            raise RuntimeError("Twilio 21219: unverified number on trial")
+        return {"call_id": f"call_{donor_id}"}
+
+    def fake_wait(call_id, fs):
+        return "booked"
+
+    result = run_plan(db=db, call_fn=flaky_place, wait_fn=fake_wait, today=today)
+    assert result["calls_placed"] == 2
+    assert result["slots_filled"] == 1
+    failed_calls = [c for c in db.cols["calls"].values() if c.get("outcome") == "failed"]
+    assert len(failed_calls) == 1
+    assert "unverified" in failed_calls[0]["summary"]

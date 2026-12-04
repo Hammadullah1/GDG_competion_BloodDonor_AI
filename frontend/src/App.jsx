@@ -24,6 +24,7 @@ const OUTCOME_CHIP = {
   no_answer: { label: 'No answer', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
   ineligible: { label: 'Ineligible', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
   reschedule: { label: 'Reschedule', cls: 'bg-sky-50 text-sky-700 border-sky-200' },
+  failed: { label: 'Failed', cls: 'bg-red-50 text-[#B91C1C] border-red-200' },
   in_progress: { label: 'In progress', cls: 'bg-red-50 text-[#B91C1C] border-red-200 animate-pulse' },
 }
 

@@ -1,5 +1,6 @@
 """Sequential planning & outbound calling orchestrator."""
 
+import logging
 import time
 import uuid
 from datetime import date, datetime, timezone
@@ -9,6 +10,8 @@ from app.models import Child, Donor, Slot
 from app.planner import compute_gaps, rank_donors_for_gap
 from app.twilio_routes import place_outbound_call
 from app.voice_agent import get_call_session
+
+logger = logging.getLogger(__name__)
 
 _AGENT_STATE: dict[str, Any] = {
     "is_running": False,
@@ -114,13 +117,32 @@ def run_plan(
                         merge=True,
                     )
 
-                call_info = placer(
-                    phone=donor.phone,
-                    donor_id=donor.id or "",
-                    donor_name=donor.name,
-                    blood_group=gap.blood_group,
-                    needed_date=gap.date,
-                )
+                try:
+                    call_info = placer(
+                        phone=donor.phone,
+                        donor_id=donor.id or "",
+                        donor_name=donor.name,
+                        blood_group=gap.blood_group,
+                        needed_date=gap.date,
+                    )
+                except Exception as exc:
+                    logger.exception("Failed to place outbound call to donor %s: %s", donor.id, exc)
+                    failed_call_id = f"call_failed_{uuid.uuid4().hex[:10]}"
+                    fs.collection("calls").document(failed_call_id).set({
+                        "donor_id": donor.id or "",
+                        "donor_name": donor.name,
+                        "blood_group": gap.blood_group,
+                        "slot_id": None,
+                        "started_at": datetime.now(timezone.utc).isoformat(),
+                        "outcome": "failed",
+                        "transcript": "",
+                        "summary": f"Call placement failed: {exc}",
+                        "duration_s": 0,
+                    })
+                    _AGENT_STATE["steps"][-1]["status"] = "done"
+                    _AGENT_STATE["steps"].append({"label": "Failed", "status": "done"})
+                    continue
+
                 outcome = waiter(call_info["call_id"], fs)
                 _AGENT_STATE["steps"][-1]["status"] = "done"
                 label_outcome = "Booked ✓" if outcome == "booked" else outcome.replace("_", " ").title()
