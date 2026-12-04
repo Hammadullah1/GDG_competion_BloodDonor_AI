@@ -124,9 +124,15 @@ def compute_calendar_grid(
     dates = [(ref_day + timedelta(days=i)).isoformat() for i in range(horizon_days)]
 
     needed: dict[tuple[str, str], int] = {}
+    children_map: dict[tuple[str, str], list[dict]] = {}
     for child in children:
         key = (child.next_transfusion, child.blood_group)
         needed[key] = needed.get(key, 0) + child.units_needed
+        children_map.setdefault(key, []).append({
+            "id": child.id,
+            "name": child.name,
+            "units_needed": child.units_needed,
+        })
 
     booked: dict[tuple[str, str], int] = {}
     for slot in slots:
@@ -155,6 +161,7 @@ def compute_calendar_grid(
                 "booked": bk,
                 "short": short,
                 "status": status,
+                "children": children_map.get((d_str, bg), []),
             })
 
     return {"dates": dates, "blood_groups": BLOOD_GROUPS, "cells": cells}

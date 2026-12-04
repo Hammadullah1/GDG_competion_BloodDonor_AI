@@ -1,44 +1,48 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Activity,
-  AlertTriangle,
-  CalendarDays,
+  AlertCircle,
+  Calendar,
   CheckCircle2,
-  Droplets,
+  ChevronDown,
+  ChevronUp,
+  Droplet,
   PhoneCall,
   PhoneOutgoing,
   Play,
   Plus,
   RefreshCw,
+  Search,
   Users,
   X,
 } from 'lucide-react'
 
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-']
 
-const OUTCOME_STYLES = {
-  booked: 'bg-emerald-50 text-[#059669] border-emerald-200',
-  declined: 'bg-slate-100 text-slate-700 border-slate-200',
-  no_answer: 'bg-amber-50 text-[#D97706] border-amber-200',
-  ineligible: 'bg-rose-50 text-[#E11D48] border-rose-200',
-  reschedule: 'bg-sky-50 text-sky-700 border-sky-200',
-  in_progress: 'bg-rose-50 text-[#BE123C] border-rose-200 animate-pulse',
+const OUTCOME_CHIP = {
+  booked: { label: 'Booked', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  declined: { label: 'Declined', cls: 'bg-gray-100 text-gray-700 border-gray-200' },
+  no_answer: { label: 'No answer', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+  ineligible: { label: 'Ineligible', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
+  reschedule: { label: 'Reschedule', cls: 'bg-sky-50 text-sky-700 border-sky-200' },
+  in_progress: { label: 'In progress', cls: 'bg-red-50 text-[#B91C1C] border-red-200 animate-pulse' },
 }
 
-function formatShortDate(isoDate) {
-  if (!isoDate) return ''
+function formatColHeader(isoDate, idx) {
+  if (idx === 0) return 'Today'
   const d = new Date(`${isoDate}T00:00:00`)
-  return d.toLocaleDateString('en-PK', { day: '2-digit', month: 'short' })
+  return d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' })
 }
 
-function formatTime(isoStr) {
+function timeAgo(isoStr) {
   if (!isoStr) return ''
-  const d = new Date(isoStr)
-  if (Number.isNaN(d.getTime())) return isoStr
-  return d.toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' })
+  const diffS = Math.max(0, Math.floor((Date.now() - new Date(isoStr).getTime()) / 1000))
+  if (diffS < 60) return 'just now'
+  if (diffS < 3600) return `${Math.floor(diffS / 60)}m ago`
+  if (diffS < 86400) return `${Math.floor(diffS / 3600)}h ago`
+  return `${Math.floor(diffS / 86400)}d ago`
 }
 
-function daysBetween(isoDate) {
+function daysSince(isoDate) {
   if (!isoDate) return null
   const d = new Date(`${isoDate.slice(0, 10)}T00:00:00`)
   const now = new Date()
@@ -50,25 +54,21 @@ export default function App() {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [activeTab, setActiveTab] = useState('calendar')
-  const [runningPlan, setRunningPlan] = useState(false)
-  const [toast, setToast] = useState('')
+  const [activeTab, setActiveTab] = useState('children')
+  const [search, setSearch] = useState('')
+  const [selectedCell, setSelectedCell] = useState(null)
   const [expandedCallId, setExpandedCallId] = useState(null)
+  const [startingPlan, setStartingPlan] = useState(false)
+  const [toast, setToast] = useState('')
 
-  // Test call modal state
+  // Modals
   const [showTestModal, setShowTestModal] = useState(false)
   const [testPhone, setTestPhone] = useState('+92')
   const [testGroup, setTestGroup] = useState('O-')
   const [testSubmitting, setTestSubmitting] = useState(false)
 
-  // Add donor modal state
   const [showDonorModal, setShowDonorModal] = useState(false)
-  const [newDonor, setNewDonor] = useState({
-    name: '',
-    phone: '+92',
-    blood_group: 'O-',
-    city: 'Karachi',
-  })
+  const [newDonor, setNewDonor] = useState({ name: '', phone: '+92', blood_group: 'O-', city: 'Gulshan, Karachi' })
 
   const showNotice = (msg) => {
     setToast(msg)
@@ -83,29 +83,32 @@ export default function App() {
       setData(json)
       setError('')
     } catch (err) {
-      setError(err.message || 'Failed to load dashboard')
+      setError(err.message || 'Unable to reach BloodBank AI API')
     } finally {
       setLoading(false)
     }
   }, [])
 
+  const isAgentRunning = Boolean(data?.agent?.is_running)
+
   useEffect(() => {
     fetchDashboard()
-    const timer = setInterval(fetchDashboard, 3000)
+    const intervalMs = isAgentRunning ? 1000 : 3000
+    const timer = setInterval(fetchDashboard, intervalMs)
     return () => clearInterval(timer)
-  }, [fetchDashboard])
+  }, [fetchDashboard, isAgentRunning])
 
   const handleRunPlan = async () => {
-    setRunningPlan(true)
+    setStartingPlan(true)
     try {
       const res = await fetch('/api/dashboard/run-plan', { method: 'POST' })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      showNotice("Plan run started — outbound Urdu calls will appear in the Live Call Feed.")
-      setTimeout(fetchDashboard, 1000)
+      showNotice("Today's plan started — watch Live agent activity.")
+      setTimeout(fetchDashboard, 500)
     } catch (err) {
       showNotice(`Failed to start plan: ${err.message}`)
     } finally {
-      setRunningPlan(false)
+      setStartingPlan(false)
     }
   }
 
@@ -118,7 +121,7 @@ export default function App() {
       const json = await res.json()
       if (!res.ok) throw new Error(json.detail || `HTTP ${res.status}`)
       setShowTestModal(false)
-      showNotice(`Test Urdu call placed to ${testPhone} (${json.call_id})`)
+      showNotice(`Urdu test call placed to ${testPhone}.`)
       fetchDashboard()
     } catch (err) {
       showNotice(`Test call failed: ${err.message}`)
@@ -137,66 +140,89 @@ export default function App() {
       })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       setShowDonorModal(false)
-      setNewDonor({ name: '', phone: '+92', blood_group: 'O-', city: 'Karachi' })
-      showNotice('Donor saved to Firestore.')
+      setNewDonor({ name: '', phone: '+92', blood_group: 'O-', city: 'Gulshan, Karachi' })
+      showNotice('Donor saved.')
       fetchDashboard()
     } catch (err) {
       showNotice(`Failed to save donor: ${err.message}`)
     }
   }
 
-  const kpis = useMemo(() => {
-    const cells = data?.calendar?.cells || []
-    const totalNeeded = cells.reduce((acc, c) => acc + (c.needed || 0), 0)
-    const totalShort = cells.reduce((acc, c) => acc + (c.short || 0), 0)
-    const calls = data?.calls || []
-    const bookedSlots = (data?.slots || []).filter((s) => s.status === 'booked' || s.status === 'done').length
-    return {
-      totalNeeded,
-      totalShort,
-      callsPlaced: calls.length,
-      bookedSlots,
-    }
-  }, [data])
-
   const cellMap = useMemo(() => {
     const map = new Map()
-    for (const cell of data?.calendar?.cells || []) {
-      map.set(`${cell.date}__${cell.blood_group}`, cell)
+    for (const c of data?.calendar?.cells || []) {
+      map.set(`${c.date}__${c.blood_group}`, c)
     }
     return map
   }, [data])
 
+  const kpis = data?.kpis || {
+    units_needed: 0,
+    units_confirmed: 0,
+    shortage_units: 0,
+    calls_today: 0,
+    booked_today_pct: 0,
+  }
   const dates = data?.calendar?.dates || []
   const calls = data?.calls || []
   const children = data?.children || []
   const donors = data?.donors || []
+  const slots = data?.slots || []
+  const agentSteps = data?.agent?.steps || []
+
+  const q = search.trim().toLowerCase()
+  const filteredChildren = children.filter(
+    (c) => !q || c.name?.toLowerCase().includes(q) || c.blood_group?.toLowerCase().includes(q)
+  )
+  const filteredDonors = donors.filter(
+    (d) =>
+      !q ||
+      d.name?.toLowerCase().includes(q) ||
+      d.blood_group?.toLowerCase().includes(q) ||
+      d.city?.toLowerCase().includes(q)
+  )
+  const filteredSlots = slots.filter(
+    (s) =>
+      !q ||
+      s.blood_group?.toLowerCase().includes(q) ||
+      s.date?.includes(q) ||
+      s.donor_id?.toLowerCase().includes(q)
+  )
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A]">
-      {/* Top Header */}
-      <header className="sticky top-0 z-30 border-b border-[#E2E8F0] bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#BE123C] text-white shadow-sm">
-              <Droplets className="h-5 w-5" />
+    <div className="min-h-screen bg-gray-50 font-sans text-gray-900">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-gray-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#B91C1C] text-white shadow-sm">
+              <Droplet className="h-5 w-5 fill-current" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="font-display text-lg font-bold tracking-tight text-[#0F172A]">
-                  BloodBank AI
-                </h1>
-                <span className="hidden rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-xs font-semibold text-[#475569] sm:inline-flex">
-                  {data?.centre_name || 'Fatimid Thalassemia Centre'}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-lg font-bold tracking-tight text-gray-900">BloodBank AI</span>
+                <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-700">
+                  {data?.centre_name || 'Fatimid Thalassemia Centre, Karachi'}
+                </span>
+                <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                  Demo data
                 </span>
               </div>
-              <div className="flex items-center gap-2 text-xs text-[#475569]">
-                <span className="inline-flex items-center gap-1.5 font-medium text-[#059669]">
-                  <span className="h-2 w-2 rounded-full bg-[#059669] animate-pulse" />
-                  Live Polling (3s)
+              <div className="mt-0.5 flex items-center gap-2 text-xs text-gray-500">
+                <span
+                  className={`inline-flex items-center gap-1.5 font-medium ${
+                    isAgentRunning ? 'text-[#B91C1C]' : 'text-emerald-700'
+                  }`}
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      isAgentRunning ? 'bg-[#B91C1C] animate-ping' : 'bg-emerald-500'
+                    }`}
+                  />
+                  {isAgentRunning ? 'Agent calling…' : 'Agent idle'}
                 </span>
                 <span>·</span>
-                <span>14-Day Forecast &amp; Urdu Voice Agent</span>
+                <span>14-day forecast &amp; Urdu voice outreach</span>
               </div>
             </div>
           </div>
@@ -204,23 +230,23 @@ export default function App() {
           <div className="flex items-center gap-2.5">
             <button
               onClick={() => setShowTestModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-medium text-[#0F172A] transition hover:bg-[#F1F5F9]"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-sm font-medium text-gray-700 shadow-sm transition hover:bg-gray-50"
             >
-              <PhoneOutgoing className="h-4 w-4 text-[#475569]" />
-              <span className="hidden sm:inline">Test Urdu Call</span>
-              <span className="sm:hidden">Test Call</span>
+              <PhoneOutgoing className="h-4 w-4 text-gray-500" />
+              <span className="hidden sm:inline">Test Urdu call</span>
+              <span className="sm:hidden">Test call</span>
             </button>
             <button
               onClick={handleRunPlan}
-              disabled={runningPlan}
-              className="inline-flex items-center gap-2 rounded-md bg-[#BE123C] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#95002A] disabled:opacity-60"
+              disabled={startingPlan || isAgentRunning}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#B91C1C] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-red-800 disabled:opacity-60"
             >
-              {runningPlan ? (
+              {startingPlan || isAgentRunning ? (
                 <RefreshCw className="h-4 w-4 animate-spin" />
               ) : (
                 <Play className="h-4 w-4 fill-current" />
               )}
-              <span>Run today&apos;s plan</span>
+              <span>{isAgentRunning ? 'Agent running…' : "Run today's plan"}</span>
             </button>
           </div>
         </div>
@@ -229,7 +255,7 @@ export default function App() {
       {/* Toast */}
       {toast && (
         <div className="mx-auto mt-3 max-w-7xl px-4 sm:px-6">
-          <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-[#059669]">
+          <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800 shadow-sm">
             <span>{toast}</span>
             <button onClick={() => setToast('')} className="ml-4 text-emerald-700 hover:text-emerald-900">
               <X className="h-4 w-4" />
@@ -238,159 +264,147 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Container */}
-      <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6">
+      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
+        {/* Error state */}
         {error && (
-          <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-[#E11D48]">
-            Dashboard sync warning: {error}
+          <div className="flex items-center gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-[#B91C1C]">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>Could not sync with server: {error}</span>
           </div>
         )}
 
-        {/* KPI Row */}
-        <section className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">
-          <div className="rounded-lg border border-[#E2E8F0] bg-white p-4 sm:p-5">
-            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-[#475569]">
-              <span>14-Day Units Needed</span>
-              <CalendarDays className="h-4 w-4 text-[#64748B]" />
-            </div>
-            <p className="mt-2 font-display text-2xl font-bold tabular-nums text-[#0F172A] sm:text-3xl">
-              {loading ? '—' : kpis.totalNeeded}
-            </p>
-            <p className="mt-1 text-xs text-[#475569]">Across {children.length} registered children</p>
-          </div>
-
-          <div className="rounded-lg border border-[#E2E8F0] bg-white p-4 sm:p-5">
-            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-[#475569]">
-              <span>Critical Gaps</span>
-              <AlertTriangle className="h-4 w-4 text-[#E11D48]" />
-            </div>
-            <p className="mt-2 font-display text-2xl font-bold tabular-nums text-[#E11D48] sm:text-3xl">
-              {loading ? '—' : kpis.totalShort}
-            </p>
-            <p className="mt-1 text-xs text-[#475569]">Unfilled units in next 14 days</p>
-          </div>
-
-          <div className="rounded-lg border border-[#E2E8F0] bg-white p-4 sm:p-5">
-            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-[#475569]">
-              <span>Calls Placed</span>
-              <PhoneCall className="h-4 w-4 text-[#64748B]" />
-            </div>
-            <p className="mt-2 font-display text-2xl font-bold tabular-nums text-[#0F172A] sm:text-3xl">
-              {loading ? '—' : kpis.callsPlaced}
-            </p>
-            <p className="mt-1 text-xs text-[#475569]">Urdu AI voice outreach</p>
-          </div>
-
-          <div className="rounded-lg border border-[#E2E8F0] bg-white p-4 sm:p-5">
-            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-[#475569]">
-              <span>Slots Booked</span>
-              <CheckCircle2 className="h-4 w-4 text-[#059669]" />
-            </div>
-            <p className="mt-2 font-display text-2xl font-bold tabular-nums text-[#059669] sm:text-3xl">
-              {loading ? '—' : kpis.bookedSlots}
-            </p>
-            <p className="mt-1 text-xs text-[#475569]">Confirmed donor appointments</p>
-          </div>
-        </section>
-
-        {/* Navigation Tabs */}
-        <div className="mt-6 flex items-center justify-between border-b border-[#E2E8F0]">
-          <nav className="-mb-px flex gap-6 overflow-x-auto">
-            {[
-              { id: 'calendar', label: 'Shortage Calendar', icon: CalendarDays },
-              { id: 'calls', label: `Live Call Feed (${calls.length})`, icon: Activity },
-              { id: 'people', label: `Children & Donors (${children.length}/${donors.length})`, icon: Users },
-            ].map((tab) => {
-              const Icon = tab.icon
-              const isActive = activeTab === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex shrink-0 items-center gap-2 border-b-2 pb-3 pt-1 text-sm font-semibold transition ${
-                    isActive
-                      ? 'border-[#BE123C] text-[#BE123C]'
-                      : 'border-transparent text-[#475569] hover:text-[#0F172A]'
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  {tab.label}
-                </button>
-              )
-            })}
-          </nav>
-        </div>
-
-        {/* Tab 1: Shortage Calendar (65%) + Live Call Feed (35%) */}
-        {activeTab === 'calendar' && (
-          <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12">
-            {/* Calendar Matrix */}
-            <div className="rounded-lg border border-[#E2E8F0] bg-white p-4 sm:p-5 lg:col-span-8">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-display text-base font-semibold text-[#0F172A]">
-                    14-Day Blood Supply Calendar
-                  </h2>
-                  <p className="text-xs text-[#475569]">
-                    Units needed vs. confirmed donor slots across all 8 blood groups
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-3 text-xs font-medium">
-                  <span className="inline-flex items-center gap-1.5 text-[#059669]">
-                    <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" /> Fulfilled
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 text-[#D97706]">
-                    <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" /> Partial
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 text-[#E11D48]">
-                    <span className="h-2.5 w-2.5 rounded-sm bg-rose-500" /> Shortage
-                  </span>
-                </div>
+        {/* KPI Row (4 cards) */}
+        <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {loading ? (
+            [0, 1, 2, 3].map((i) => (
+              <div key={i} className="h-28 animate-pulse rounded-xl border border-gray-200 bg-white p-5 shadow-sm" />
+            ))
+          ) : (
+            <>
+              <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+                <p className="text-xs font-medium text-gray-500">Units needed next 14 days</p>
+                <p className="mt-2 text-3xl font-bold tabular-nums text-gray-900">{kpis.units_needed}</p>
+                <p className="mt-1 text-xs text-gray-500">{children.length} registered children</p>
               </div>
 
+              <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+                <p className="text-xs font-medium text-gray-500">Units confirmed</p>
+                <p className="mt-2 text-3xl font-bold tabular-nums text-emerald-700">{kpis.units_confirmed}</p>
+                <p className="mt-1 text-xs text-gray-500">Booked donor appointments</p>
+              </div>
+
+              <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+                <p className="text-xs font-medium text-gray-500">Shortage units</p>
+                <p
+                  className={`mt-2 text-3xl font-bold tabular-nums ${
+                    kpis.shortage_units > 0 ? 'text-[#B91C1C]' : 'text-emerald-700'
+                  }`}
+                >
+                  {kpis.shortage_units}
+                </p>
+                <p className="mt-1 text-xs text-gray-500">
+                  {kpis.shortage_units > 0 ? 'Requires donor outreach' : 'All 14 days covered'}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+                <p className="text-xs font-medium text-gray-500">Calls today</p>
+                <div className="mt-2 flex items-baseline gap-2">
+                  <p className="text-3xl font-bold tabular-nums text-gray-900">{kpis.calls_today}</p>
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
+                    {kpis.booked_today_pct}% booked
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-gray-500">{calls.length} total calls in log</p>
+              </div>
+            </>
+          )}
+        </section>
+
+        {/* Main Two-Column Area */}
+        <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Left (wide): 14-day Blood Supply Heatmap */}
+          <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm lg:col-span-7 xl:col-span-8">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-gray-900">Blood supply — next 14 days</h2>
+                <p className="text-xs text-gray-500">
+                  Confirmed / needed units. Hover or tap any cell to see which children need it.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-gray-600">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" /> Covered
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-amber-400" /> Partly
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-red-500" /> Gap
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-gray-200" /> No need
+                </span>
+              </div>
+            </div>
+
+            {loading ? (
+              <div className="h-64 animate-pulse rounded-lg bg-gray-100" />
+            ) : (
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-center text-xs tabular-nums">
                   <thead>
-                    <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[#475569]">
-                      <th className="sticky left-0 z-10 bg-[#F8FAFC] px-2.5 py-2 text-left font-semibold uppercase">
+                    <tr className="border-b border-gray-200 text-gray-500">
+                      <th className="sticky left-0 z-10 bg-white px-2.5 py-2.5 text-left font-semibold">
                         Group
                       </th>
-                      {dates.map((d) => (
-                        <th key={d} className="min-w-[54px] px-1.5 py-2 font-semibold">
-                          {formatShortDate(d)}
+                      {dates.map((d, idx) => (
+                        <th
+                          key={d}
+                          className={`min-w-[54px] px-1 py-2.5 font-medium ${
+                            idx === 0 ? 'rounded-t-lg bg-red-50/70 font-semibold text-[#B91C1C]' : ''
+                          }`}
+                        >
+                          {formatColHeader(d, idx)}
                         </th>
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E2E8F0]">
+                  <tbody className="divide-y divide-gray-100">
                     {BLOOD_GROUPS.map((bg) => (
-                      <tr key={bg} className="hover:bg-[#F8FAFC]">
-                        <td className="sticky left-0 z-10 bg-white px-2.5 py-2 text-left font-bold text-[#0F172A]">
+                      <tr key={bg}>
+                        <td className="sticky left-0 z-10 bg-white px-2.5 py-2 text-left font-bold text-gray-900">
                           {bg}
                         </td>
-                        {dates.map((d) => {
+                        {dates.map((d, idx) => {
                           const cell = cellMap.get(`${d}__${bg}`)
+                          const isToday = idx === 0
                           if (!cell || cell.needed === 0) {
                             return (
-                              <td key={d} className="p-1">
-                                <div className="rounded py-1.5 text-slate-300">·</div>
+                              <td key={d} className={`p-1 ${isToday ? 'bg-red-50/30' : ''}`}>
+                                <div className="rounded-md bg-gray-50 py-1.5 text-gray-300">—</div>
                               </td>
                             )
                           }
-                          const style =
+                          const cellCls =
                             cell.status === 'green'
-                              ? 'bg-emerald-50 text-[#059669] border border-emerald-200'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                               : cell.status === 'amber'
-                              ? 'bg-amber-50 text-[#D97706] border border-amber-200'
-                              : 'bg-rose-50 text-[#E11D48] border border-rose-200 font-bold'
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : 'bg-red-50 text-[#B91C1C] border-red-200 font-semibold'
+                          const childNames = (cell.children || [])
+                            .map((ch) => `${ch.name} (${ch.units_needed}u)`)
+                            .join(', ')
                           return (
-                            <td key={d} className="p-1">
-                              <div
-                                title={`${bg} on ${d}: ${cell.booked}/${cell.needed} units`}
-                                className={`rounded py-1.5 ${style}`}
+                            <td key={d} className={`p-1 ${isToday ? 'bg-red-50/30' : ''}`}>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedCell(cell)}
+                                title={childNames ? `${bg} on ${d}: ${childNames}` : `${bg} on ${d}`}
+                                className={`w-full rounded-md border py-1.5 transition hover:ring-2 hover:ring-gray-300 ${cellCls}`}
                               >
-                                {cell.short > 0 ? `-${cell.short}` : `✓${cell.booked}`}
-                              </div>
+                                {cell.booked}/{cell.needed}
+                              </button>
                             </td>
                           )
                         })}
@@ -399,125 +413,124 @@ export default function App() {
                   </tbody>
                 </table>
               </div>
-            </div>
+            )}
 
-            {/* Live Call Feed Sidebar */}
-            <div className="rounded-lg border border-[#E2E8F0] bg-white p-4 sm:p-5 lg:col-span-4">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="font-display text-base font-semibold text-[#0F172A]">
-                  Live Call Feed
-                </h2>
-                <button
-                  onClick={() => setActiveTab('calls')}
-                  className="text-xs font-semibold text-[#BE123C] hover:underline"
-                >
-                  View all
+            {/* Tap/click detail bar for mobile & desktop */}
+            {selectedCell && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs">
+                <div>
+                  <span className="font-semibold text-gray-900">
+                    {selectedCell.blood_group} on {selectedCell.date}:
+                  </span>{' '}
+                  <span className="text-gray-600">
+                    {selectedCell.booked} confirmed / {selectedCell.needed} needed —{' '}
+                    {(selectedCell.children || []).map((c) => `${c.name} (${c.units_needed}u)`).join(', ')}
+                  </span>
+                </div>
+                <button onClick={() => setSelectedCell(null)} className="text-gray-400 hover:text-gray-700">
+                  <X className="h-4 w-4" />
                 </button>
               </div>
-              {calls.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-[#E2E8F0] p-6 text-center text-xs text-[#475569]">
-                  No calls placed yet. Click <strong>Run today&apos;s plan</strong> or{' '}
-                  <strong>Test Urdu Call</strong> to start.
+            )}
+          </div>
+
+          {/* Right: Live Agent Activity Feed */}
+          <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm lg:col-span-5 xl:col-span-4">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-semibold text-gray-900">Live agent activity</h2>
+              <span className="text-xs text-gray-400">Newest first</span>
+            </div>
+
+            {/* Live Stepper while running (or showing latest run steps) */}
+            {(isAgentRunning || agentSteps.length > 0) && (
+              <div className="mb-4 rounded-xl border border-red-200 bg-red-50/60 p-3">
+                <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#B91C1C]">
+                  <PhoneCall className="h-3.5 w-3.5" />
+                  <span>{isAgentRunning ? 'Agent executing plan…' : 'Last plan execution'}</span>
                 </div>
-              ) : (
-                <div className="space-y-3">
-                  {calls.slice(0, 6).map((call) => (
+                <div className="flex flex-wrap items-center gap-1.5 text-xs text-gray-700">
+                  {agentSteps.map((step, i) => (
+                    <React.Fragment key={i}>
+                      {i > 0 && <span className="text-gray-400">→</span>}
+                      <span
+                        className={`rounded-md px-2 py-0.5 font-medium ${
+                          step.status === 'active'
+                            ? 'bg-[#B91C1C] text-white animate-pulse'
+                            : 'bg-white text-gray-800 border border-gray-200'
+                        }`}
+                      >
+                        {step.label}
+                      </span>
+                    </React.Fragment>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {loading ? (
+              <div className="space-y-3">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="h-20 animate-pulse rounded-xl bg-gray-100" />
+                ))}
+              </div>
+            ) : calls.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-gray-200 p-8 text-center text-xs text-gray-500">
+                No agent calls yet. Click <strong>Run today&apos;s plan</strong> to start calling donors.
+              </div>
+            ) : (
+              <div className="max-h-[420px] space-y-2.5 overflow-y-auto pr-1">
+                {calls.map((call) => {
+                  const chip = OUTCOME_CHIP[call.outcome] || OUTCOME_CHIP.declined
+                  const isOpen = expandedCallId === call.id
+                  return (
                     <div
                       key={call.id}
-                      className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3"
+                      className="rounded-xl border border-gray-200 bg-gray-50/70 p-3 transition hover:bg-gray-50"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-semibold text-[#0F172A]">
+                            <span className="text-sm font-semibold text-gray-900">
                               {call.donor_name || call.donor_id}
                             </span>
                             {call.blood_group && (
-                              <span className="rounded bg-white px-1.5 py-0.5 text-[11px] font-bold text-[#BE123C] border border-[#E2E8F0]">
+                              <span className="rounded-md border border-gray-200 bg-white px-1.5 py-0.5 text-[11px] font-bold text-[#B91C1C]">
                                 {call.blood_group}
                               </span>
                             )}
                           </div>
-                          <p className="text-[11px] text-[#475569] tabular-nums">
-                            {formatTime(call.started_at)} · {call.duration_s || 0}s
+                          <p className="mt-0.5 text-[11px] text-gray-500 tabular-nums">
+                            {timeAgo(call.started_at)} · {call.duration_s || 0}s
                           </p>
                         </div>
-                        <span
-                          className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold capitalize ${
-                            OUTCOME_STYLES[call.outcome] || 'bg-slate-100 text-slate-700'
-                          }`}
-                        >
-                          {call.outcome?.replace('_', ' ')}
+                        <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${chip.cls}`}>
+                          {chip.label}
                         </span>
                       </div>
-                      {call.transcript && (
-                        <p className="mt-2 line-clamp-2 text-xs text-[#475569]">
-                          {call.transcript}
-                        </p>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
 
-        {/* Tab 2: Full Live Call Feed */}
-        {activeTab === 'calls' && (
-          <div className="mt-5 rounded-lg border border-[#E2E8F0] bg-white p-4 sm:p-5">
-            <h2 className="mb-4 font-display text-base font-semibold text-[#0F172A]">
-              Urdu AI Voice Call Logs &amp; Transcripts
-            </h2>
-            {calls.length === 0 ? (
-              <p className="py-8 text-center text-sm text-[#475569]">
-                No outbound calls recorded yet.
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {calls.map((call) => {
-                  const isOpen = expandedCallId === call.id
-                  return (
-                    <div key={call.id} className="rounded-lg border border-[#E2E8F0] p-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          <span className="font-semibold text-[#0F172A]">
-                            {call.donor_name || call.donor_id}
-                          </span>
-                          {call.blood_group && (
-                            <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-xs font-bold text-[#BE123C]">
-                              {call.blood_group}
-                            </span>
-                          )}
-                          <span className="text-xs text-[#475569] tabular-nums">
-                            {formatTime(call.started_at)} · {call.duration_s || 0}s
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold capitalize ${
-                              OUTCOME_STYLES[call.outcome] || 'bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            {call.outcome?.replace('_', ' ')}
-                          </span>
+                      {call.transcript && (
+                        <div className="mt-2">
                           <button
+                            type="button"
                             onClick={() => setExpandedCallId(isOpen ? null : call.id)}
-                            className="text-xs font-semibold text-[#BE123C] hover:underline"
+                            className="inline-flex items-center gap-1 text-xs font-medium text-[#B91C1C] hover:underline"
                           >
-                            {isOpen ? 'Hide transcript' : 'Read transcript'}
+                            {isOpen ? (
+                              <>
+                                Hide transcript <ChevronUp className="h-3.5 w-3.5" />
+                              </>
+                            ) : (
+                              <>
+                                Read Roman Urdu transcript <ChevronDown className="h-3.5 w-3.5" />
+                              </>
+                            )}
                           </button>
+                          {isOpen && (
+                            <pre className="mt-2 whitespace-pre-wrap rounded-lg border border-gray-200 bg-white p-2.5 font-sans text-xs leading-relaxed text-gray-700">
+                              {call.transcript}
+                            </pre>
+                          )}
                         </div>
-                      </div>
-                      {call.summary && (
-                        <p className="mt-1.5 text-xs text-[#475569]">
-                          <strong>Summary:</strong> {call.summary}
-                        </p>
-                      )}
-                      {isOpen && (
-                        <pre className="mt-3 whitespace-pre-wrap rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3 font-sans text-xs leading-relaxed text-[#0F172A]">
-                          {call.transcript || 'No transcript recorded.'}
-                        </pre>
                       )}
                     </div>
                   )
@@ -525,133 +538,207 @@ export default function App() {
               </div>
             )}
           </div>
-        )}
+        </section>
 
-        {/* Tab 3: Children & Donors */}
-        {activeTab === 'people' && (
-          <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
-            {/* Children Table */}
-            <div className="rounded-lg border border-[#E2E8F0] bg-white p-4 sm:p-5">
-              <h2 className="mb-3 font-display text-base font-semibold text-[#0F172A]">
-                Thalassemia Children ({children.length})
-              </h2>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs tabular-nums">
-                  <thead className="border-b border-[#E2E8F0] bg-[#F8FAFC] uppercase text-[#475569]">
-                    <tr>
-                      <th className="px-3 py-2.5">Name</th>
-                      <th className="px-3 py-2.5">Group</th>
-                      <th className="px-3 py-2.5">Next Transfusion</th>
-                      <th className="px-3 py-2.5">Units</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E8F0]">
-                    {children.map((c) => (
-                      <tr key={c.id} className="hover:bg-[#F8FAFC]">
-                        <td className="px-3 py-2 font-medium text-[#0F172A]">{c.name}</td>
-                        <td className="px-3 py-2 font-bold text-[#BE123C]">{c.blood_group}</td>
-                        <td className="px-3 py-2 text-[#475569]">{c.next_transfusion}</td>
-                        <td className="px-3 py-2 font-semibold">{c.units_needed}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+        {/* Bottom Section: Children | Donors | Bookings */}
+        <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
+            <div className="flex items-center gap-2">
+              {[
+                { id: 'children', label: `Children (${children.length})`, icon: Users },
+                { id: 'donors', label: `Donors (${donors.length})`, icon: Droplet },
+                { id: 'bookings', label: `Bookings (${slots.length})`, icon: Calendar },
+              ].map((t) => {
+                const Icon = t.icon
+                const active = activeTab === t.id
+                return (
+                  <button
+                    key={t.id}
+                    onClick={() => setActiveTab(t.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+                      active ? 'bg-[#B91C1C] text-white' : 'text-gray-600 hover:bg-gray-100'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    {t.label}
+                  </button>
+                )
+              })}
             </div>
 
-            {/* Donors Table */}
-            <div className="rounded-lg border border-[#E2E8F0] bg-white p-4 sm:p-5">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="font-display text-base font-semibold text-[#0F172A]">
-                  Opt-In Donors ({donors.length})
-                </h2>
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search name, group, area…"
+                  className="w-52 rounded-lg border border-gray-200 bg-gray-50 py-1.5 pl-9 pr-3 text-sm focus:border-[#B91C1C] focus:bg-white focus:outline-none sm:w-64"
+                />
+              </div>
+              {activeTab === 'donors' && (
                 <button
                   onClick={() => setShowDonorModal(true)}
-                  className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F1F5F9]"
+                  className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
                 >
-                  <Plus className="h-3.5 w-3.5" /> Add Donor
+                  <Plus className="h-4 w-4" /> Add donor
                 </button>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs tabular-nums">
-                  <thead className="border-b border-[#E2E8F0] bg-[#F8FAFC] uppercase text-[#475569]">
-                    <tr>
-                      <th className="px-3 py-2.5">Name</th>
-                      <th className="px-3 py-2.5">Group</th>
-                      <th className="px-3 py-2.5">Last Donation</th>
-                      <th className="px-3 py-2.5">Yes/Called</th>
-                      <th className="px-3 py-2.5">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E8F0]">
-                    {donors.map((d) => {
-                      const days = daysBetween(d.last_donation)
-                      const eligible = d.consent && (days === null || days >= 90)
-                      return (
-                        <tr key={d.id} className="hover:bg-[#F8FAFC]">
-                          <td className="px-3 py-2">
-                            <div className="font-medium text-[#0F172A]">{d.name}</div>
-                            <div className="text-[11px] text-[#475569]">{d.phone}</div>
-                          </td>
-                          <td className="px-3 py-2 font-bold text-[#BE123C]">{d.blood_group}</td>
-                          <td className="px-3 py-2 text-[#475569]">
-                            {days === null ? 'Never' : `${days}d ago`}
-                          </td>
-                          <td className="px-3 py-2 text-[#475569]">
-                            {d.times_said_yes || 0}/{d.times_called || 0}
-                          </td>
-                          <td className="px-3 py-2">
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                                eligible
-                                  ? 'bg-emerald-50 text-[#059669]'
-                                  : 'bg-slate-100 text-slate-600'
-                              }`}
-                            >
-                              {eligible ? 'Eligible' : 'Cooldown'}
-                            </span>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              )}
             </div>
           </div>
-        )}
+
+          {activeTab === 'children' && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs tabular-nums sm:text-sm">
+                <thead className="border-b border-gray-200 bg-gray-50 text-xs uppercase text-gray-500">
+                  <tr>
+                    <th className="px-3 py-2.5">Child Name</th>
+                    <th className="px-3 py-2.5">Age</th>
+                    <th className="px-3 py-2.5">Blood Group</th>
+                    <th className="px-3 py-2.5">Interval</th>
+                    <th className="px-3 py-2.5">Next Transfusion</th>
+                    <th className="px-3 py-2.5">Units</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {filteredChildren.map((c) => (
+                    <tr key={c.id} className="hover:bg-gray-50">
+                      <td className="px-3 py-2.5 font-medium text-gray-900">{c.name}</td>
+                      <td className="px-3 py-2.5 text-gray-500">{c.age ? `${c.age} yrs` : '—'}</td>
+                      <td className="px-3 py-2.5 font-bold text-[#B91C1C]">{c.blood_group}</td>
+                      <td className="px-3 py-2.5 text-gray-500">Every {c.interval_days}d</td>
+                      <td className="px-3 py-2.5 text-gray-700">{c.next_transfusion}</td>
+                      <td className="px-3 py-2.5 font-semibold">{c.units_needed}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {activeTab === 'donors' && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs tabular-nums sm:text-sm">
+                <thead className="border-b border-gray-200 bg-gray-50 text-xs uppercase text-gray-500">
+                  <tr>
+                    <th className="px-3 py-2.5">Donor</th>
+                    <th className="px-3 py-2.5">Group</th>
+                    <th className="px-3 py-2.5">Area</th>
+                    <th className="px-3 py-2.5">Eligibility</th>
+                    <th className="px-3 py-2.5">Response Rate</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {filteredDonors.map((d) => {
+                    const daysDon = daysSince(d.last_donation)
+                    const daysCall = daysSince(d.last_called)
+                    const in90 = daysDon !== null && daysDon < 90
+                    const in7 = daysCall !== null && daysCall < 7
+                    const eligible = d.consent && !in90 && !in7
+                    const rate = d.times_called > 0 ? Math.round((d.times_said_yes / d.times_called) * 100) : 50
+                    return (
+                      <tr key={d.id} className="hover:bg-gray-50">
+                        <td className="px-3 py-2.5">
+                          <div className="font-medium text-gray-900">{d.name}</div>
+                          <div className="text-xs text-gray-500">{d.phone}</div>
+                        </td>
+                        <td className="px-3 py-2.5 font-bold text-[#B91C1C]">{d.blood_group}</td>
+                        <td className="px-3 py-2.5 text-gray-600">{d.city}</td>
+                        <td className="px-3 py-2.5">
+                          {eligible ? (
+                            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                              Eligible
+                            </span>
+                          ) : in90 ? (
+                            <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                              Donated {daysDon} days ago
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold text-gray-600">
+                              Cooldown
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <div className="h-2 w-20 overflow-hidden rounded-full bg-gray-200">
+                              <div className="h-full rounded-full bg-emerald-500" style={{ width: `${rate}%` }} />
+                            </div>
+                            <span className="text-xs text-gray-600">
+                              {d.times_said_yes || 0}/{d.times_called || 0}
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {activeTab === 'bookings' && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs tabular-nums sm:text-sm">
+                <thead className="border-b border-gray-200 bg-gray-50 text-xs uppercase text-gray-500">
+                  <tr>
+                    <th className="px-3 py-2.5">Date</th>
+                    <th className="px-3 py-2.5">Time</th>
+                    <th className="px-3 py-2.5">Blood Group</th>
+                    <th className="px-3 py-2.5">Donor ID</th>
+                    <th className="px-3 py-2.5">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {filteredSlots.map((s) => (
+                    <tr key={s.id} className="hover:bg-gray-50">
+                      <td className="px-3 py-2.5 font-medium text-gray-900">{s.date}</td>
+                      <td className="px-3 py-2.5 text-gray-600">{s.time}</td>
+                      <td className="px-3 py-2.5 font-bold text-[#B91C1C]">{s.blood_group}</td>
+                      <td className="px-3 py-2.5 text-gray-600">{s.donor_id || '—'}</td>
+                      <td className="px-3 py-2.5">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> {s.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       </main>
 
-      {/* Test Call Modal */}
+      {/* Test Urdu Call Modal */}
       {showTestModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <div className="w-full max-w-md rounded-lg border border-[#E2E8F0] bg-white p-5 shadow-lg">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/40 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-6 shadow-xl">
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="font-display text-base font-semibold">Place Test Urdu Call</h3>
-              <button onClick={() => setShowTestModal(false)} className="text-[#475569]">
+              <h3 className="text-base font-semibold text-gray-900">Place Test Urdu Call</h3>
+              <button onClick={() => setShowTestModal(false)} className="text-gray-400 hover:text-gray-700">
                 <X className="h-4 w-4" />
               </button>
             </div>
             <form onSubmit={handleTestCall} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-[#475569]">
-                  Verified Phone Number (E.164)
-                </label>
+                <label className="block text-xs font-medium text-gray-600">Verified Phone Number (E.164)</label>
                 <input
                   type="text"
                   required
                   value={testPhone}
                   onChange={(e) => setTestPhone(e.target.value)}
                   placeholder="+923001234567"
-                  className="mt-1 w-full rounded-md border border-[#CBD5E1] px-3 py-2 text-sm focus:border-[#BE123C] focus:outline-none"
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#B91C1C] focus:outline-none"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#475569]">Blood Group</label>
+                <label className="block text-xs font-medium text-gray-600">Blood Group</label>
                 <select
                   value={testGroup}
                   onChange={(e) => setTestGroup(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[#CBD5E1] px-3 py-2 text-sm focus:border-[#BE123C] focus:outline-none"
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#B91C1C] focus:outline-none"
                 >
                   {BLOOD_GROUPS.map((bg) => (
                     <option key={bg} value={bg}>
@@ -660,20 +747,20 @@ export default function App() {
                   ))}
                 </select>
               </div>
-              <div className="flex justify-end gap-2">
+              <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowTestModal(false)}
-                  className="rounded-md border border-[#E2E8F0] px-3 py-2 text-sm font-medium text-[#475569]"
+                  className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={testSubmitting}
-                  className="rounded-md bg-[#BE123C] px-4 py-2 text-sm font-semibold text-white hover:bg-[#95002A] disabled:opacity-60"
+                  className="rounded-lg bg-[#B91C1C] px-4 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-60"
                 >
-                  {testSubmitting ? 'Calling...' : 'Call Now'}
+                  {testSubmitting ? 'Calling…' : 'Call now'}
                 </button>
               </div>
             </form>
@@ -683,11 +770,11 @@ export default function App() {
 
       {/* Add Donor Modal */}
       {showDonorModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <div className="w-full max-w-md rounded-lg border border-[#E2E8F0] bg-white p-5 shadow-lg">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/40 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-6 shadow-xl">
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="font-display text-base font-semibold">Add Opt-In Donor</h3>
-              <button onClick={() => setShowDonorModal(false)} className="text-[#475569]">
+              <h3 className="text-base font-semibold text-gray-900">Add Opt-In Donor</h3>
+              <button onClick={() => setShowDonorModal(false)} className="text-gray-400 hover:text-gray-700">
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -698,7 +785,7 @@ export default function App() {
                 placeholder="Full Name"
                 value={newDonor.name}
                 onChange={(e) => setNewDonor({ ...newDonor, name: e.target.value })}
-                className="w-full rounded-md border border-[#CBD5E1] px-3 py-2 text-sm"
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#B91C1C] focus:outline-none"
               />
               <input
                 type="text"
@@ -706,13 +793,13 @@ export default function App() {
                 placeholder="+923001234567"
                 value={newDonor.phone}
                 onChange={(e) => setNewDonor({ ...newDonor, phone: e.target.value })}
-                className="w-full rounded-md border border-[#CBD5E1] px-3 py-2 text-sm"
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#B91C1C] focus:outline-none"
               />
               <div className="grid grid-cols-2 gap-3">
                 <select
                   value={newDonor.blood_group}
                   onChange={(e) => setNewDonor({ ...newDonor, blood_group: e.target.value })}
-                  className="rounded-md border border-[#CBD5E1] px-3 py-2 text-sm"
+                  className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#B91C1C] focus:outline-none"
                 >
                   {BLOOD_GROUPS.map((bg) => (
                     <option key={bg} value={bg}>
@@ -723,25 +810,25 @@ export default function App() {
                 <input
                   type="text"
                   required
-                  placeholder="City"
+                  placeholder="Area, Karachi"
                   value={newDonor.city}
                   onChange={(e) => setNewDonor({ ...newDonor, city: e.target.value })}
-                  className="rounded-md border border-[#CBD5E1] px-3 py-2 text-sm"
+                  className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#B91C1C] focus:outline-none"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowDonorModal(false)}
-                  className="rounded-md border border-[#E2E8F0] px-3 py-2 text-sm font-medium text-[#475569]"
+                  className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="rounded-md bg-[#BE123C] px-4 py-2 text-sm font-semibold text-white"
+                  className="rounded-lg bg-[#B91C1C] px-4 py-2 text-sm font-semibold text-white hover:bg-red-800"
                 >
-                  Save Donor
+                  Save donor
                 </button>
               </div>
             </form>

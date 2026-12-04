@@ -8,7 +8,8 @@ from fastapi.staticfiles import StaticFiles
 from app.config import get_settings
 from app.db import get_db
 from app.models import Child, Donor, Slot
-from app.orchestrator import run_plan
+from datetime import date
+from app.orchestrator import get_agent_state, run_plan
 from app.planner import compute_calendar_grid, compute_gaps
 from app.twilio_routes import router as twilio_router
 
@@ -99,8 +100,25 @@ def get_dashboard():
     calls_sorted = sorted(calls_raw, key=lambda x: x.get("started_at", ""), reverse=True)
     runs_sorted = sorted(runs_raw, key=lambda x: x.get("run_at", ""), reverse=True)
 
+    today_str = date.today().isoformat()
+    calls_today = [c for c in calls_sorted if str(c.get("started_at", "")).startswith(today_str)]
+    booked_today = sum(1 for c in calls_today if c.get("outcome") == "booked")
+    booked_today_pct = round((booked_today / len(calls_today)) * 100) if calls_today else 0
+
+    units_needed = sum(c.get("needed", 0) for c in calendar["cells"])
+    units_confirmed = sum(c.get("booked", 0) for c in calendar["cells"])
+    shortage_units = sum(c.get("short", 0) for c in calendar["cells"])
+
     return {
         "centre_name": settings.centre_name,
+        "agent": get_agent_state(),
+        "kpis": {
+            "units_needed": units_needed,
+            "units_confirmed": units_confirmed,
+            "shortage_units": shortage_units,
+            "calls_today": len(calls_today),
+            "booked_today_pct": booked_today_pct,
+        },
         "calendar": calendar,
         "gaps": gaps,
         "calls": calls_sorted[:50],

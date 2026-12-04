@@ -10,6 +10,20 @@ from app.planner import compute_gaps, rank_donors_for_gap
 from app.twilio_routes import place_outbound_call
 from app.voice_agent import get_call_session
 
+_AGENT_STATE: dict[str, Any] = {
+    "is_running": False,
+    "steps": [],
+    "started_at": None,
+}
+
+
+def get_agent_state() -> dict[str, Any]:
+    return {
+        "is_running": _AGENT_STATE["is_running"],
+        "steps": list(_AGENT_STATE["steps"]),
+        "started_at": _AGENT_STATE["started_at"],
+    }
+
 
 def _load_collection(db: Any, name: str, model_cls: type) -> list:
     docs = db.collection(name).stream()
@@ -62,48 +76,66 @@ def run_plan(
     gaps_summary: list[dict] = []
     called_donor_ids: set[str] = set()
 
-    for gap in gaps:
-        ranked = [
-            d
-            for d in rank_donors_for_gap(donors, gap.blood_group, today=ref_day)
-            if d.id not in called_donor_ids
-        ]
-        attempts = 0
-        filled_for_gap = 0
+    _AGENT_STATE["is_running"] = True
+    _AGENT_STATE["started_at"] = datetime.now(timezone.utc).isoformat()
+    _AGENT_STATE["steps"] = []
 
-        for donor in ranked:
-            if filled_for_gap >= gap.units_short or attempts >= max_attempts_per_gap:
-                break
+    try:
+        for gap in gaps:
+            _AGENT_STATE["steps"].append({
+                "label": f"Found {gap.units_short}-unit {gap.blood_group} gap ({gap.date})",
+                "status": "done",
+            })
+            ranked = [
+                d
+                for d in rank_donors_for_gap(donors, gap.blood_group, today=ref_day)
+                if d.id not in called_donor_ids
+            ]
+            attempts = 0
+            filled_for_gap = 0
 
-            attempts += 1
-            calls_placed += 1
-            if donor.id:
-                called_donor_ids.add(donor.id)
-                fs.collection("donors").document(donor.id).set(
-                    {
-                        "times_called": donor.times_called + 1,
-                        "last_called": ref_day.isoformat(),
-                    },
-                    merge=True,
+            for donor in ranked:
+                if filled_for_gap >= gap.units_short or attempts >= max_attempts_per_gap:
+                    break
+
+                attempts += 1
+                calls_placed += 1
+                _AGENT_STATE["steps"].append({
+                    "label": f"Calling {donor.name} ({gap.blood_group})",
+                    "status": "active",
+                })
+                if donor.id:
+                    called_donor_ids.add(donor.id)
+                    fs.collection("donors").document(donor.id).set(
+                        {
+                            "times_called": donor.times_called + 1,
+                            "last_called": ref_day.isoformat(),
+                        },
+                        merge=True,
+                    )
+
+                call_info = placer(
+                    phone=donor.phone,
+                    donor_id=donor.id or "",
+                    donor_name=donor.name,
+                    blood_group=gap.blood_group,
+                    needed_date=gap.date,
                 )
+                outcome = waiter(call_info["call_id"], fs)
+                _AGENT_STATE["steps"][-1]["status"] = "done"
+                label_outcome = "Booked ✓" if outcome == "booked" else outcome.replace("_", " ").title()
+                _AGENT_STATE["steps"].append({"label": label_outcome, "status": "done"})
+                if outcome == "booked":
+                    filled_for_gap += 1
+                    slots_filled += 1
 
-            call_info = placer(
-                phone=donor.phone,
-                donor_id=donor.id or "",
-                donor_name=donor.name,
-                blood_group=gap.blood_group,
-                needed_date=gap.date,
-            )
-            outcome = waiter(call_info["call_id"], fs)
-            if outcome == "booked":
-                filled_for_gap += 1
-                slots_filled += 1
-
-        gap_dict = gap.model_dump()
-        gap_dict["filled_in_run"] = filled_for_gap
-        gap_dict["attempts"] = attempts
-        gap_dict["flagged_red"] = filled_for_gap < gap.units_short
-        gaps_summary.append(gap_dict)
+            gap_dict = gap.model_dump()
+            gap_dict["filled_in_run"] = filled_for_gap
+            gap_dict["attempts"] = attempts
+            gap_dict["flagged_red"] = filled_for_gap < gap.units_short
+            gaps_summary.append(gap_dict)
+    finally:
+        _AGENT_STATE["is_running"] = False
 
     run_id = f"run_{uuid.uuid4().hex[:10]}"
     plan_record = {
