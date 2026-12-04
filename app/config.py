@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     public_base_url: str = ""
     centre_name: str = "Fatimid Thalassemia Centre, Karachi"
     plan_run_secret: str = ""
+    demo_phones: str = ""
 
 
 @lru_cache

@@ -99,13 +99,25 @@ export default function App() {
     return () => clearInterval(timer)
   }, [fetchDashboard, isAgentRunning])
 
-  const handleRunPlan = async () => {
+  const handleRunPlan = async (earliestOnly = true) => {
     setStartingPlan(true)
     try {
-      const res = await fetch('/api/dashboard/run-plan', { method: 'POST' })
+      const url = earliestOnly
+        ? '/api/dashboard/run-plan?earliest_only=true'
+        : '/api/dashboard/run-plan'
+      const res = await fetch(url, { method: 'POST' })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      showNotice("Today's plan started — watch Live agent activity.")
-      setTimeout(fetchDashboard, 500)
+      const json = await res.json()
+      if (json.status === 'already running') {
+        showNotice('Agent is already running a plan.')
+      } else {
+        showNotice(
+          earliestOnly
+            ? 'Running earliest gap — watch Live agent activity.'
+            : 'Running all gaps — watch Live agent activity.'
+        )
+      }
+      setTimeout(fetchDashboard, 400)
     } catch (err) {
       showNotice(`Failed to start plan: ${err.message}`)
     } finally {
@@ -169,7 +181,8 @@ export default function App() {
   const children = data?.children || []
   const donors = data?.donors || []
   const slots = data?.slots || []
-  const agentSteps = data?.agent?.steps || []
+  const agentGaps = data?.agent?.gaps || []
+  const [expandedGapIdx, setExpandedGapIdx] = useState(0)
 
   const q = search.trim().toLowerCase()
   const filteredChildren = children.filter(
@@ -238,7 +251,14 @@ export default function App() {
               <span className="sm:hidden">Test call</span>
             </button>
             <button
-              onClick={handleRunPlan}
+              onClick={() => handleRunPlan(false)}
+              disabled={startingPlan || isAgentRunning}
+              className="hidden items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3 py-2 text-xs font-medium text-gray-600 shadow-sm transition hover:bg-gray-50 disabled:opacity-60 sm:inline-flex"
+            >
+              Run all gaps
+            </button>
+            <button
+              onClick={() => handleRunPlan(true)}
               disabled={startingPlan || isAgentRunning}
               className="inline-flex items-center gap-2 rounded-xl bg-[#B91C1C] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-red-800 disabled:opacity-60"
             >
@@ -442,29 +462,62 @@ export default function App() {
               <span className="text-xs text-gray-400">Newest first</span>
             </div>
 
-            {/* Live Stepper while running (or showing latest run steps) */}
-            {(isAgentRunning || agentSteps.length > 0) && (
-              <div className="mb-4 rounded-xl border border-red-200 bg-red-50/60 p-3">
-                <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#B91C1C]">
-                  <PhoneCall className="h-3.5 w-3.5" />
-                  <span>{isAgentRunning ? 'Agent executing plan…' : 'Last plan execution'}</span>
+            {/* Current Run Stepper (collapsed per gap, newest first) */}
+            {(isAgentRunning || agentGaps.length > 0) && (
+              <div className="mb-4 space-y-2 rounded-xl border border-gray-200 bg-gray-50/80 p-3">
+                <div className="flex items-center justify-between text-xs font-semibold text-gray-700">
+                  <span className="inline-flex items-center gap-1.5">
+                    <PhoneCall className={`h-3.5 w-3.5 ${isAgentRunning ? 'text-[#B91C1C]' : 'text-gray-500'}`} />
+                    {isAgentRunning ? 'Current run in progress…' : 'Current run summary'}
+                  </span>
+                  <span className="text-[11px] font-normal text-gray-500">{agentGaps.length} gap(s)</span>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5 text-xs text-gray-700">
-                  {agentSteps.map((step, i) => (
-                    <React.Fragment key={i}>
-                      {i > 0 && <span className="text-gray-400">→</span>}
-                      <span
-                        className={`rounded-md px-2 py-0.5 font-medium ${
-                          step.status === 'active'
-                            ? 'bg-[#B91C1C] text-white animate-pulse'
-                            : 'bg-white text-gray-800 border border-gray-200'
-                        }`}
+                {agentGaps.map((g, idx) => {
+                  const isExpanded = expandedGapIdx === idx || g.status === 'running'
+                  const badgeCls =
+                    g.status === 'covered'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : g.status === 'follow_up'
+                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                      : 'bg-red-50 text-[#B91C1C] border-red-200 animate-pulse'
+                  const badgeText =
+                    g.status === 'running'
+                      ? 'Calling…'
+                      : g.message || (g.status === 'covered' ? 'Covered' : 'Needs staff follow-up')
+                  return (
+                    <div key={`${g.date}-${g.blood_group}-${idx}`} className="rounded-lg border border-gray-200 bg-white">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedGapIdx(isExpanded ? -1 : idx)}
+                        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs"
                       >
-                        {step.label}
-                      </span>
-                    </React.Fragment>
-                  ))}
-                </div>
+                        <div className="flex items-center gap-2 font-medium text-gray-900">
+                          <span className="rounded bg-red-50 px-1.5 py-0.5 font-bold text-[#B91C1C]">
+                            {g.blood_group}
+                          </span>
+                          <span>
+                            {g.units_short}u · {g.date}
+                          </span>
+                        </div>
+                        <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${badgeCls}`}>
+                          {badgeText}
+                        </span>
+                      </button>
+                      {isExpanded && g.attempts && g.attempts.length > 0 && (
+                        <div className="border-t border-gray-100 px-3 py-2 space-y-1">
+                          {g.attempts.map((a, aIdx) => (
+                            <div key={aIdx} className="flex items-center justify-between text-[11px] text-gray-600">
+                              <span>{a.donor_name}</span>
+                              <span className="font-medium capitalize">
+                                {a.outcome === 'booked' ? 'Booked ✓' : a.outcome.replace('_', ' ')}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
             )}
 

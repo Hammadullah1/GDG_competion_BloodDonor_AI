@@ -172,3 +172,75 @@ def test_orchestrator_continues_when_call_placement_raises():
     failed_calls = [c for c in db.cols["calls"].values() if c.get("outcome") == "failed"]
     assert len(failed_calls) == 1
     assert "unverified" in failed_calls[0]["summary"]
+
+
+def test_orchestrator_demo_phones_and_earliest_only():
+    db = FakeFirestore()
+    today = date(2026, 12, 4)
+    day1 = (today + timedelta(days=1)).isoformat()
+    day5 = (today + timedelta(days=5)).isoformat()
+
+    db.collection("children").document("c1").set({
+        "name": "Ayaan",
+        "blood_group": "O-",
+        "interval_days": 14,
+        "last_transfusion": (today - timedelta(days=13)).isoformat(),
+        "next_transfusion": day1,
+        "units_needed": 1,
+    })
+    db.collection("children").document("c2").set({
+        "name": "Rayyan",
+        "blood_group": "A-",
+        "interval_days": 14,
+        "last_transfusion": (today - timedelta(days=9)).isoformat(),
+        "next_transfusion": day5,
+        "units_needed": 1,
+    })
+    db.collection("donors").document("d_fake").set({
+        "name": "Fake Donor",
+        "phone": "+923000009999",
+        "blood_group": "O-",
+        "city": "Karachi",
+        "consent": True,
+        "times_called": 5,
+        "times_said_yes": 5,
+    })
+    db.collection("donors").document("d_demo").set({
+        "name": "Demo Donor",
+        "phone": "+923001112222",
+        "blood_group": "O-",
+        "city": "Karachi",
+        "consent": True,
+        "times_called": 2,
+        "times_said_yes": 1,
+    })
+
+    called = []
+
+    def fake_place(phone, donor_id, donor_name, blood_group, needed_date):
+        called.append(phone)
+        return {"call_id": f"call_{donor_id}"}
+
+    result = run_plan(
+        db=db,
+        call_fn=fake_place,
+        wait_fn=lambda cid, fs: "booked",
+        today=today,
+        earliest_only=True,
+        demo_phones={"+923001112222"},
+    )
+    assert called == ["+923001112222"]
+    assert len(result["gaps_found"]) == 1
+    assert result["gaps_found"][0]["blood_group"] == "O-"
+
+    # Running A- with no reachable DEMO_PHONES marks "Needs staff follow-up" without any calls
+    result_a_minus = run_plan(
+        db=db,
+        call_fn=fake_place,
+        wait_fn=lambda cid, fs: "booked",
+        today=today,
+        blood_group="A-",
+        demo_phones={"+923001112222"},
+    )
+    assert result_a_minus["calls_placed"] == 0
+    assert result_a_minus["gaps_found"][0]["needs_follow_up"] is True

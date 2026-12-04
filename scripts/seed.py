@@ -77,20 +77,20 @@ KARACHI_AREAS = [
 # 30 made-up children: B+ 9 (30%), O+ 8 (27%), A+ 7 (23%), AB+ 2 (7%), Negatives 4 (13%: 2 O-, 1 A-, 1 B-)
 # Format: (name, age, blood_group, interval_days, days_ahead, units_needed)
 CHILDREN_DATA = [
-    # Guaranteed 2-unit O- gap in 3 days (days_ahead=3, 0 booked slots)
-    ("Ayaan Raza", 6, "O-", 14, 3, 1),
-    ("Zoya Fatima", 9, "O-", 21, 3, 1),
-    # Guaranteed smaller gaps later in the 14 days (A- on day 6, B+ on day 8 & day 11)
+    # EARLIEST gap: 2-unit O- gap tomorrow (days_ahead=1, 0 booked slots)
+    ("Ayaan Raza", 6, "O-", 14, 1, 1),
+    ("Zoya Fatima", 9, "O-", 21, 1, 1),
+    # Smaller gaps later in the 14 days (A- on day 6, B+ on day 8 & day 11)
     ("Rayyan Sheikh", 5, "A-", 14, 6, 2),
     ("Hamza Ali", 11, "B+", 14, 8, 2),
     ("Umar Farooq", 4, "B+", 14, 11, 1),
-    # Covered / mixed days across 0..13
+    # Covered / mixed days across 0..13 (day 0 fully covered by booked slots)
     ("Mahnoor Tariq", 7, "B+", 21, 0, 1),
     ("Bilal Ahmed", 12, "O+", 14, 0, 1),
-    ("Haniya Noor", 3, "A+", 21, 1, 1),
-    ("Zainab Malik", 14, "B+", 14, 1, 1),
-    ("Eshal Kamran", 8, "O+", 21, 2, 1),
-    ("Inaya Javed", 10, "A+", 21, 2, 1),
+    ("Haniya Noor", 3, "A+", 21, 2, 1),
+    ("Zainab Malik", 14, "B+", 14, 2, 1),
+    ("Eshal Kamran", 8, "O+", 21, 3, 1),
+    ("Inaya Javed", 10, "A+", 21, 3, 1),
     ("Mustafa Hassan", 15, "O+", 14, 4, 1),
     ("Anumta Zahid", 6, "B+", 28, 4, 1),
     ("Saifullah Baig", 13, "A+", 21, 5, 1),
@@ -107,7 +107,7 @@ CHILDREN_DATA = [
     ("Zainul Abideen", 14, "O+", 14, 12, 1),
     ("Fajar Saleem", 3, "A+", 28, 13, 1),
     ("Shayan Raza", 11, "B+", 21, 13, 1),
-    ("Maham Waqar", 6, "O+", 14, 1, 1),
+    ("Maham Waqar", 6, "O+", 14, 2, 1),
     ("Affan Khalid", 15, "A+", 21, 4, 1),
     ("Noorul Ain", 8, "B+", 28, 5, 1),
 ]

@@ -41,22 +41,32 @@ def health():
 def plan_run_endpoint(
     background_tasks: BackgroundTasks,
     background: bool = Query(False),
+    blood_group: Optional[str] = Query(default=None),
+    earliest_only: bool = Query(False),
     x_plan_secret: Optional[str] = Header(default=None),
 ):
     """Cloud Scheduler & API endpoint to run daily shortage planning + outbound calls."""
     settings = get_settings()
     if settings.plan_run_secret and x_plan_secret != settings.plan_run_secret:
         raise HTTPException(status_code=403, detail="Invalid X-Plan-Secret header")
+    if get_agent_state()["is_running"]:
+        return {"status": "already running"}
     if background:
-        background_tasks.add_task(run_plan)
+        background_tasks.add_task(run_plan, blood_group=blood_group, earliest_only=earliest_only)
         return {"status": "started"}
-    return run_plan()
+    return run_plan(blood_group=blood_group, earliest_only=earliest_only)
 
 
 @app.post("/api/dashboard/run-plan")
-def dashboard_run_plan(background_tasks: BackgroundTasks):
+def dashboard_run_plan(
+    background_tasks: BackgroundTasks,
+    blood_group: Optional[str] = Query(default=None),
+    earliest_only: bool = Query(False),
+):
     """Trigger planning + calling in background from the dashboard button."""
-    background_tasks.add_task(run_plan)
+    if get_agent_state()["is_running"]:
+        return {"status": "already running"}
+    background_tasks.add_task(run_plan, blood_group=blood_group, earliest_only=earliest_only)
     return {"status": "started"}
 
 
