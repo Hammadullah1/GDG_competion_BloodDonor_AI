@@ -6,13 +6,16 @@ import {
   ChevronDown,
   ChevronUp,
   Droplet,
+  Mic,
   PhoneCall,
+  PhoneOff,
   PhoneOutgoing,
   Play,
   Plus,
   RefreshCw,
   Search,
   Users,
+  Volume2,
   X,
 } from 'lucide-react'
 
@@ -60,7 +63,16 @@ export default function App() {
   const [selectedCell, setSelectedCell] = useState(null)
   const [expandedCallId, setExpandedCallId] = useState(null)
   const [startingPlan, setStartingPlan] = useState(false)
+  const [browserMode, setBrowserMode] = useState(false)
   const [toast, setToast] = useState('')
+
+  // Browser Web-Call state
+  const [connectedCall, setConnectedCall] = useState(null)
+  const [recording, setRecording] = useState(false)
+  const [processingTurn, setProcessingTurn] = useState(false)
+  const mediaRecorderRef = React.useRef(null)
+  const audioChunksRef = React.useRef([])
+  const audioPlayerRef = React.useRef(null)
 
   // Modals
   const [showTestModal, setShowTestModal] = useState(false)
@@ -102,14 +114,18 @@ export default function App() {
   const handleRunPlan = async (earliestOnly = true) => {
     setStartingPlan(true)
     try {
-      const url = earliestOnly
-        ? '/api/dashboard/run-plan?earliest_only=true'
-        : '/api/dashboard/run-plan'
+      const params = new URLSearchParams()
+      if (earliestOnly) params.set('earliest_only', 'true')
+      if (browserMode) params.set('browser_mode', 'true')
+      const qs = params.toString()
+      const url = qs ? `/api/dashboard/run-plan?${qs}` : '/api/dashboard/run-plan'
       const res = await fetch(url, { method: 'POST' })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const json = await res.json()
       if (json.status === 'already running') {
         showNotice('Agent is already running a plan.')
+      } else if (browserMode) {
+        showNotice('Browser call mode started — answer the incoming call card below.')
       } else {
         showNotice(
           earliestOnly
@@ -122,6 +138,116 @@ export default function App() {
       showNotice(`Failed to start plan: ${err.message}`)
     } finally {
       setStartingPlan(false)
+    }
+  }
+
+  const playAudioUrl = (url) => {
+    if (!url) return
+    try {
+      if (audioPlayerRef.current) {
+        audioPlayerRef.current.pause()
+      }
+      const audio = new Audio(url)
+      audioPlayerRef.current = audio
+      audio.play().catch(() => {})
+    } catch {
+      // Ignore autoplay errors
+    }
+  }
+
+  const handleAnswerBrowserCall = async (call) => {
+    try {
+      const res = await fetch(`/api/webcall/${call.call_id}/answer`, { method: 'POST' })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const json = await res.json()
+      setConnectedCall({
+        ...call,
+        status: 'connected',
+        transcript: json.transcript,
+      })
+      playAudioUrl(json.audio_url)
+    } catch (err) {
+      showNotice(`Could not answer call: ${err.message}`)
+    }
+  }
+
+  const handleDeclineBrowserCall = async (callId) => {
+    try {
+      await fetch(`/api/webcall/${callId}/decline`, { method: 'POST' })
+      setConnectedCall(null)
+      fetchDashboard()
+    } catch (err) {
+      showNotice(`Decline failed: ${err.message}`)
+    }
+  }
+
+  const startRecording = async () => {
+    if (recording || processingTurn || !connectedCall) return
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : ''
+      const mr = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
+      audioChunksRef.current = []
+      mr.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) audioChunksRef.current.push(e.data)
+      }
+      mr.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop())
+        const blob = new Blob(audioChunksRef.current, { type: mr.mimeType || 'audio/webm' })
+        await sendVoiceTurn(blob)
+      }
+      mediaRecorderRef.current = mr
+      mr.start()
+      setRecording(true)
+    } catch (err) {
+      showNotice(`Microphone access needed: ${err.message}`)
+    }
+  }
+
+  const stopRecording = () => {
+    if (!recording || !mediaRecorderRef.current) return
+    setRecording(false)
+    if (mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop()
+    }
+  }
+
+  const sendVoiceTurn = async (blob) => {
+    if (!connectedCall) return
+    setProcessingTurn(true)
+    try {
+      const form = new FormData()
+      form.append('audio', blob, 'reply.webm')
+      const res = await fetch(`/api/webcall/${connectedCall.call_id}/turn`, {
+        method: 'POST',
+        body: form,
+      })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const json = await res.json()
+      setConnectedCall((prev) =>
+        prev
+          ? {
+              ...prev,
+              transcript: json.transcript,
+              ended: json.ended,
+              outcome: json.outcome,
+            }
+          : null
+      )
+      playAudioUrl(json.audio_url)
+      if (json.ended) {
+        showNotice(`Call finished: ${json.outcome}`)
+        setTimeout(() => {
+          setConnectedCall(null)
+          fetchDashboard()
+        }, 2500)
+      }
+    } catch (err) {
+      showNotice(`Voice turn failed: ${err.message}`)
+    } finally {
+      setProcessingTurn(false)
     }
   }
 
@@ -241,7 +367,16 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-xs font-medium text-gray-700 select-none">
+              <input
+                type="checkbox"
+                checked={browserMode}
+                onChange={(e) => setBrowserMode(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[#B91C1C]"
+              />
+              <span>Call in browser</span>
+            </label>
             <button
               onClick={() => setShowTestModal(true)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-sm font-medium text-gray-700 shadow-sm transition hover:bg-gray-50"
@@ -286,6 +421,105 @@ export default function App() {
       )}
 
       <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
+        {/* Browser Web-Call Card (Ringing or Connected) */}
+        {(data?.browser_call?.status === 'ringing' || connectedCall) && (
+          <section className="rounded-xl border-2 border-[#B91C1C] bg-white p-5 shadow-md">
+            {connectedCall ? (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+                      <Volume2 className="h-5 w-5" />
+                    </span>
+                    <div>
+                      <p className="text-sm font-bold text-gray-900">
+                        Connected: {connectedCall.donor_name} ({connectedCall.blood_group})
+                      </p>
+                      <p className="text-xs text-gray-500">
+                        {connectedCall.ended
+                          ? `Outcome: ${connectedCall.outcome}`
+                          : 'Hold the button below to reply in Urdu'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDeclineBrowserCall(connectedCall.call_id)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50"
+                  >
+                    <PhoneOff className="h-3.5 w-3.5 text-[#B91C1C]" /> End
+                  </button>
+                </div>
+
+                <pre className="max-h-44 overflow-y-auto whitespace-pre-wrap rounded-xl border border-gray-200 bg-gray-50 p-3 font-sans text-xs leading-relaxed text-gray-800">
+                  {connectedCall.transcript}
+                </pre>
+
+                {!connectedCall.ended && (
+                  <div className="flex flex-col items-center gap-2">
+                    <button
+                      type="button"
+                      onPointerDown={startRecording}
+                      onPointerUp={stopRecording}
+                      onPointerCancel={stopRecording}
+                      disabled={processingTurn}
+                      className={`touch-none select-none inline-flex w-full max-w-xs items-center justify-center gap-2 rounded-xl px-6 py-4 text-sm font-bold text-white shadow-sm transition ${
+                        recording
+                          ? 'bg-red-700 ring-4 ring-red-200 scale-[0.99]'
+                          : processingTurn
+                          ? 'bg-gray-400'
+                          : 'bg-[#B91C1C] hover:bg-red-800'
+                      }`}
+                    >
+                      <Mic className="h-5 w-5" />
+                      <span>
+                        {recording
+                          ? 'Listening… release to send'
+                          : processingTurn
+                          ? 'Thinking & speaking…'
+                          : 'Hold to speak (Urdu)'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-red-100 text-[#B91C1C] animate-bounce">
+                    <PhoneCall className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <p className="text-base font-bold text-gray-900">
+                      📞 Incoming call for {data.browser_call.donor_name} ({data.browser_call.blood_group})
+                    </p>
+                    <p className="text-xs text-gray-500">
+                      For {data.browser_call.needed_date} · Auto-skips in{' '}
+                      {Math.max(0, 20 - (data.browser_call.ring_elapsed_s || 0))}s
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleDeclineBrowserCall(data.browser_call.call_id)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50"
+                  >
+                    <PhoneOff className="h-4 w-4 text-[#B91C1C]" /> Decline
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAnswerBrowserCall(data.browser_call)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700"
+                  >
+                    <PhoneCall className="h-4 w-4" /> Answer
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
         {/* Error state */}
         {error && (
           <div className="flex items-center gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-[#B91C1C]">

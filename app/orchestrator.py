@@ -12,6 +12,7 @@ from app.models import Child, Donor, Slot
 from app.planner import compute_gaps, rank_donors_for_gap
 from app.twilio_routes import place_outbound_call
 from app.voice_agent import get_call_session
+from app.webcall_routes import clear_active_browser_call, get_active_browser_call, place_browser_call
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +51,12 @@ def _load_collection(db: Any, name: str, model_cls: type) -> list:
 
 
 def _wait_for_call_outcome(
-    call_id: str, db: Any, timeout_s: int = 75, poll_interval_s: float = 1.0
+    call_id: str,
+    db: Any,
+    timeout_s: int = 75,
+    poll_interval_s: float = 1.0,
+    browser_mode: bool = False,
+    ring_timeout_s: int = 20,
 ) -> str:
     """Wait until the active call reaches a terminal outcome or times out."""
     deadline = time.monotonic() + timeout_s
@@ -58,12 +64,32 @@ def _wait_for_call_outcome(
         session = get_call_session(call_id)
         if session and session.get("ended") and session.get("outcome") != "in_progress":
             return str(session["outcome"])
+
+        if browser_mode:
+            active_b = get_active_browser_call()
+            if (
+                active_b
+                and active_b["call_id"] == call_id
+                and active_b["status"] == "ringing"
+                and active_b["ring_elapsed_s"] >= ring_timeout_s
+            ):
+                if session:
+                    session["outcome"] = "no_answer"
+                    session["ended"] = True
+                db.collection("calls").document(call_id).set(
+                    {"outcome": "no_answer", "summary": "No answer in browser (20s)"}, merge=True
+                )
+                clear_active_browser_call(call_id)
+                return "no_answer"
+
         snap = db.collection("calls").document(call_id).get()
         if snap.exists:
             outcome = (snap.to_dict() or {}).get("outcome", "in_progress")
             if outcome != "in_progress":
                 return str(outcome)
         time.sleep(poll_interval_s)
+    if browser_mode:
+        clear_active_browser_call(call_id)
     return "no_answer"
 
 
@@ -76,6 +102,7 @@ def run_plan(
     blood_group: Optional[str] = None,
     earliest_only: bool = False,
     demo_phones: Optional[set[str]] = None,
+    browser_mode: bool = False,
 ) -> dict:
     """Execute one planning & outreach cycle, saving a plan_runs record."""
     if not _RUN_LOCK.acquire(blocking=False):
@@ -83,8 +110,10 @@ def run_plan(
 
     try:
         fs = db if db is not None else get_db()
-        placer = call_fn or place_outbound_call
-        waiter = wait_fn or _wait_for_call_outcome
+        placer = call_fn or (place_browser_call if browser_mode else place_outbound_call)
+        waiter = wait_fn or (
+            lambda cid, d: _wait_for_call_outcome(cid, d, browser_mode=browser_mode)
+        )
         ref_day = today or date.today()
         allowed_phones = _parse_demo_phones(demo_phones)
 

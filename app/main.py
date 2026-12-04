@@ -12,6 +12,7 @@ from datetime import date
 from app.orchestrator import get_agent_state, run_plan
 from app.planner import compute_calendar_grid, compute_gaps
 from app.twilio_routes import router as twilio_router
+from app.webcall_routes import get_active_browser_call, router as webcall_router
 
 app = FastAPI(title="BloodBank AI", version="0.2.0")
 
@@ -23,6 +24,7 @@ app.add_middleware(
 )
 
 app.include_router(twilio_router)
+app.include_router(webcall_router)
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -43,6 +45,7 @@ def plan_run_endpoint(
     background: bool = Query(False),
     blood_group: Optional[str] = Query(default=None),
     earliest_only: bool = Query(False),
+    browser_mode: bool = Query(False),
     x_plan_secret: Optional[str] = Header(default=None),
 ):
     """Cloud Scheduler & API endpoint to run daily shortage planning + outbound calls."""
@@ -52,9 +55,11 @@ def plan_run_endpoint(
     if get_agent_state()["is_running"]:
         return {"status": "already running"}
     if background:
-        background_tasks.add_task(run_plan, blood_group=blood_group, earliest_only=earliest_only)
+        background_tasks.add_task(
+            run_plan, blood_group=blood_group, earliest_only=earliest_only, browser_mode=browser_mode
+        )
         return {"status": "started"}
-    return run_plan(blood_group=blood_group, earliest_only=earliest_only)
+    return run_plan(blood_group=blood_group, earliest_only=earliest_only, browser_mode=browser_mode)
 
 
 @app.post("/api/dashboard/run-plan")
@@ -62,11 +67,14 @@ def dashboard_run_plan(
     background_tasks: BackgroundTasks,
     blood_group: Optional[str] = Query(default=None),
     earliest_only: bool = Query(False),
+    browser_mode: bool = Query(False),
 ):
     """Trigger planning + calling in background from the dashboard button."""
     if get_agent_state()["is_running"]:
         return {"status": "already running"}
-    background_tasks.add_task(run_plan, blood_group=blood_group, earliest_only=earliest_only)
+    background_tasks.add_task(
+        run_plan, blood_group=blood_group, earliest_only=earliest_only, browser_mode=browser_mode
+    )
     return {"status": "started"}
 
 
@@ -122,6 +130,7 @@ def get_dashboard():
     return {
         "centre_name": settings.centre_name,
         "agent": get_agent_state(),
+        "browser_call": get_active_browser_call(),
         "kpis": {
             "units_needed": units_needed,
             "units_confirmed": units_confirmed,

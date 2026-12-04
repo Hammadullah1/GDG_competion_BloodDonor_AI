@@ -244,3 +244,40 @@ def test_orchestrator_demo_phones_and_earliest_only():
     )
     assert result_a_minus["calls_placed"] == 0
     assert result_a_minus["gaps_found"][0]["needs_follow_up"] is True
+
+
+def test_browser_webcall_answer_and_decline():
+    from unittest.mock import patch
+    from fastapi.testclient import TestClient
+    from app.main import app
+    import app.webcall_routes as wc
+
+    db = FakeFirestore()
+    with patch.object(wc, "synthesize_urdu", return_value=b"MP3DATA"), patch.object(
+        wc, "get_db", return_value=db
+    ):
+        info = wc.place_browser_call(
+            phone="+923001112222",
+            donor_id="d_demo",
+            donor_name="Ali",
+            blood_group="O-",
+            needed_date="2026-12-05",
+            db=db,
+        )
+        assert info["mode"] == "browser"
+        active = wc.get_active_browser_call()
+        assert active is not None
+        assert active["status"] == "ringing"
+        assert active["donor_name"] == "Ali"
+
+        client = TestClient(app)
+        ans = client.post(f"/api/webcall/{info['call_id']}/answer")
+        assert ans.status_code == 200
+        assert ans.json()["status"] == "connected"
+        assert wc.get_active_browser_call()["status"] == "connected"
+
+        dec = client.post(f"/api/webcall/{info['call_id']}/decline")
+        assert dec.status_code == 200
+        assert dec.json()["outcome"] == "no_answer"
+        assert wc.get_active_browser_call() is None
+        assert db.cols["calls"][info["call_id"]]["outcome"] == "no_answer"

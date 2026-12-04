@@ -65,3 +65,39 @@ def transcribe_urdu_wav(wav_bytes: bytes) -> str:
         if result.alternatives
     ]
     return " ".join(parts).strip()
+
+
+def transcribe_urdu_browser(audio_bytes: bytes, content_type: str = "") -> str:
+    """Transcribe browser MediaRecorder audio (webm/opus or mp4/aac) to Urdu text."""
+    if not audio_bytes:
+        return ""
+    client = speech.SpeechClient()
+    audio = speech.RecognitionAudio(content=audio_bytes)
+    ct = (content_type or "").lower()
+    if "webm" in ct or "opus" in ct:
+        encoding = speech.RecognitionConfig.AudioEncoding.WEBM_OPUS
+        sample_rate = 48000
+    elif "ogg" in ct:
+        encoding = speech.RecognitionConfig.AudioEncoding.OGG_OPUS
+        sample_rate = 48000
+    else:
+        encoding = speech.RecognitionConfig.AudioEncoding.ENCODING_UNSPECIFIED
+        sample_rate = None
+
+    kwargs: dict = {
+        "encoding": encoding,
+        "language_code": "ur-PK",
+        "alternative_language_codes": ["en-PK"],
+        "enable_automatic_punctuation": True,
+    }
+    if sample_rate:
+        kwargs["sample_rate_hertz"] = sample_rate
+
+    config = speech.RecognitionConfig(**kwargs)
+    response = client.recognize(config=config, audio=audio)
+    parts = [
+        result.alternatives[0].transcript.strip()
+        for result in response.results
+        if result.alternatives
+    ]
+    return " ".join(parts).strip()
