@@ -261,13 +261,12 @@ def run_agent_turn(call_id: str, user_text: str, db: Any = None) -> tuple[str, b
     client = genai.Client(
         vertexai=True,
         project=settings.gcp_project_id,
-        location=settings.gcp_region,
+        location=settings.gemini_location,
     )
 
     config = types.GenerateContentConfig(
         system_instruction=session["system_prompt"],
         tools=[_tool_declarations()],
-        temperature=0.3,
     )
 
     response = client.models.generate_content(

@@ -7,6 +7,7 @@ class Settings(BaseSettings):
 
     gcp_project_id: str = ""
     gcp_region: str = "asia-south1"
+    gemini_location: str = "global"
     gemini_model: str = ""
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""

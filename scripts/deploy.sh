@@ -7,6 +7,7 @@ SERVICE_NAME="bloodbank-ai"
 REGION="${GCP_REGION:-asia-south1}"
 
 echo "1. Deploying $SERVICE_NAME to Cloud Run..."
+# For demo/judging, change --min-instances=0 to --min-instances=1 to avoid cold starts
 gcloud run deploy "$SERVICE_NAME" \
   --source . \
   --project "$GCP_PROJECT_ID" \
@@ -14,7 +15,9 @@ gcloud run deploy "$SERVICE_NAME" \
   --allow-unauthenticated \
   --timeout=3600 \
   --min-instances=0 \
-  --set-env-vars "GCP_PROJECT_ID=$GCP_PROJECT_ID,GCP_REGION=$REGION,GEMINI_MODEL=$GEMINI_MODEL,TWILIO_ACCOUNT_SID=$TWILIO_ACCOUNT_SID,TWILIO_AUTH_TOKEN=$TWILIO_AUTH_TOKEN,TWILIO_FROM_NUMBER=$TWILIO_FROM_NUMBER,CENTRE_NAME=${CENTRE_NAME:-Fatimid Thalassemia Centre},PLAN_RUN_SECRET=$PLAN_RUN_SECRET"
+  --max-instances=1 \
+  --no-cpu-throttling \
+  --set-env-vars "GCP_PROJECT_ID=$GCP_PROJECT_ID,GCP_REGION=$REGION,GEMINI_LOCATION=${GEMINI_LOCATION:-global},GEMINI_MODEL=$GEMINI_MODEL,TWILIO_ACCOUNT_SID=$TWILIO_ACCOUNT_SID,TWILIO_AUTH_TOKEN=$TWILIO_AUTH_TOKEN,TWILIO_FROM_NUMBER=$TWILIO_FROM_NUMBER,CENTRE_NAME=${CENTRE_NAME:-Fatimid Thalassemia Centre},PLAN_RUN_SECRET=$PLAN_RUN_SECRET"
 
 SERVICE_URL=$(gcloud run services describe "$SERVICE_NAME" --project "$GCP_PROJECT_ID" --region "$REGION" --format='value(status.url)')
 echo "Deployed at: $SERVICE_URL"
