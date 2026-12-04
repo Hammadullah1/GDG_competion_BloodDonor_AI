@@ -27,6 +27,7 @@ class Donor(BaseModel):
     times_called: int = 0
     times_said_yes: int = 0
     last_called: Optional[str] = None  # ISO datetime or YYYY-MM-DD
+    skip_until: Optional[str] = None  # YYYY-MM-DD (e.g. 90-day skip after ineligible)
 
 
 class Slot(BaseModel):

@@ -1,20 +1,113 @@
 import os
 from pathlib import Path
-from fastapi import FastAPI
+from typing import Optional
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from app.config import get_settings
+from app.db import get_db
+from app.models import Child, Donor, Slot
+from app.orchestrator import run_plan
+from app.planner import compute_calendar_grid, compute_gaps
+from app.twilio_routes import router as twilio_router
 
-app = FastAPI(title="BloodBank AI", version="0.1.0")
+app = FastAPI(title="BloodBank AI", version="0.2.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(twilio_router)
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 
 @app.get("/health")
 def health():
+    settings = get_settings()
     return {
         "status": "ok",
         "service": "bloodbank-ai",
-        "centre": os.getenv("CENTRE_NAME", "BloodBank AI Centre"),
+        "centre": settings.centre_name,
+    }
+
+
+@app.post("/plan/run")
+def plan_run_endpoint(
+    background_tasks: BackgroundTasks,
+    background: bool = Query(False),
+    x_plan_secret: Optional[str] = Header(default=None),
+):
+    """Cloud Scheduler & API endpoint to run daily shortage planning + outbound calls."""
+    settings = get_settings()
+    if settings.plan_run_secret and x_plan_secret != settings.plan_run_secret:
+        raise HTTPException(status_code=403, detail="Invalid X-Plan-Secret header")
+    if background:
+        background_tasks.add_task(run_plan)
+        return {"status": "started"}
+    return run_plan()
+
+
+@app.post("/api/dashboard/run-plan")
+def dashboard_run_plan(background_tasks: BackgroundTasks):
+    """Trigger planning + calling in background from the dashboard button."""
+    background_tasks.add_task(run_plan)
+    return {"status": "started"}
+
+
+@app.post("/api/donors")
+def add_or_update_donor(donor: Donor):
+    """Create or update a donor record (useful for live demo / verified numbers)."""
+    db = get_db()
+    doc_id = donor.id or f"donor_{donor.phone.replace('+', '')}"
+    payload = donor.model_dump(exclude={"id"})
+    db.collection("donors").document(doc_id).set(payload, merge=True)
+    return {"id": doc_id, **payload}
+
+
+def _read_col(db, name: str) -> list[dict]:
+    items = []
+    for doc in db.collection(name).stream():
+        d = doc.to_dict() or {}
+        d["id"] = doc.id
+        items.append(d)
+    return items
+
+
+@app.get("/api/dashboard")
+def get_dashboard():
+    """Return all data needed by the BloodBank AI web dashboard."""
+    settings = get_settings()
+    db = get_db()
+
+    children_raw = _read_col(db, "children")
+    donors_raw = _read_col(db, "donors")
+    slots_raw = _read_col(db, "slots")
+    calls_raw = _read_col(db, "calls")
+    runs_raw = _read_col(db, "plan_runs")
+
+    children = [Child(**c) for c in children_raw]
+    slots = [Slot(**s) for s in slots_raw]
+
+    calendar = compute_calendar_grid(children, slots, horizon_days=14)
+    gaps = [g.model_dump() for g in compute_gaps(children, slots, horizon_days=14)]
+
+    calls_sorted = sorted(calls_raw, key=lambda x: x.get("started_at", ""), reverse=True)
+    runs_sorted = sorted(runs_raw, key=lambda x: x.get("run_at", ""), reverse=True)
+
+    return {
+        "centre_name": settings.centre_name,
+        "calendar": calendar,
+        "gaps": gaps,
+        "calls": calls_sorted[:50],
+        "children": sorted(children_raw, key=lambda x: x.get("next_transfusion", "")),
+        "donors": sorted(donors_raw, key=lambda x: x.get("name", "")),
+        "slots": slots_raw,
+        "plan_runs": runs_sorted[:10],
     }
 
 

@@ -1,0 +1,116 @@
+"""Sequential planning & outbound calling orchestrator."""
+
+import time
+import uuid
+from datetime import date, datetime, timezone
+from typing import Any, Callable, Optional
+from app.db import get_db
+from app.models import Child, Donor, Slot
+from app.planner import compute_gaps, rank_donors_for_gap
+from app.twilio_routes import place_outbound_call
+from app.voice_agent import get_call_session
+
+
+def _load_collection(db: Any, name: str, model_cls: type) -> list:
+    docs = db.collection(name).stream()
+    items = []
+    for doc in docs:
+        data = doc.to_dict() or {}
+        data["id"] = doc.id
+        items.append(model_cls(**data))
+    return items
+
+
+def _wait_for_call_outcome(
+    call_id: str, db: Any, timeout_s: int = 75, poll_interval_s: float = 1.0
+) -> str:
+    """Wait until the active call reaches a terminal outcome or times out."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        session = get_call_session(call_id)
+        if session and session.get("ended") and session.get("outcome") != "in_progress":
+            return str(session["outcome"])
+        snap = db.collection("calls").document(call_id).get()
+        if snap.exists:
+            outcome = (snap.to_dict() or {}).get("outcome", "in_progress")
+            if outcome != "in_progress":
+                return str(outcome)
+        time.sleep(poll_interval_s)
+    return "no_answer"
+
+
+def run_plan(
+    db: Any = None,
+    call_fn: Optional[Callable[..., dict]] = None,
+    wait_fn: Optional[Callable[[str, Any], str]] = None,
+    max_attempts_per_gap: int = 5,
+    today: Optional[date] = None,
+) -> dict:
+    """Execute one planning & outreach cycle, saving a plan_runs record."""
+    fs = db if db is not None else get_db()
+    placer = call_fn or place_outbound_call
+    waiter = wait_fn or _wait_for_call_outcome
+    ref_day = today or date.today()
+
+    children: list[Child] = _load_collection(fs, "children", Child)
+    donors: list[Donor] = _load_collection(fs, "donors", Donor)
+    slots: list[Slot] = _load_collection(fs, "slots", Slot)
+
+    gaps = compute_gaps(children, slots, today=ref_day, horizon_days=14)
+    calls_placed = 0
+    slots_filled = 0
+    gaps_summary: list[dict] = []
+    called_donor_ids: set[str] = set()
+
+    for gap in gaps:
+        ranked = [
+            d
+            for d in rank_donors_for_gap(donors, gap.blood_group, today=ref_day)
+            if d.id not in called_donor_ids
+        ]
+        attempts = 0
+        filled_for_gap = 0
+
+        for donor in ranked:
+            if filled_for_gap >= gap.units_short or attempts >= max_attempts_per_gap:
+                break
+
+            attempts += 1
+            calls_placed += 1
+            if donor.id:
+                called_donor_ids.add(donor.id)
+                fs.collection("donors").document(donor.id).set(
+                    {
+                        "times_called": donor.times_called + 1,
+                        "last_called": ref_day.isoformat(),
+                    },
+                    merge=True,
+                )
+
+            call_info = placer(
+                phone=donor.phone,
+                donor_id=donor.id or "",
+                donor_name=donor.name,
+                blood_group=gap.blood_group,
+                needed_date=gap.date,
+            )
+            outcome = waiter(call_info["call_id"], fs)
+            if outcome == "booked":
+                filled_for_gap += 1
+                slots_filled += 1
+
+        gap_dict = gap.model_dump()
+        gap_dict["filled_in_run"] = filled_for_gap
+        gap_dict["attempts"] = attempts
+        gap_dict["flagged_red"] = filled_for_gap < gap.units_short
+        gaps_summary.append(gap_dict)
+
+    run_id = f"run_{uuid.uuid4().hex[:10]}"
+    plan_record = {
+        "run_at": datetime.now(timezone.utc).isoformat(),
+        "gaps_found": gaps_summary,
+        "calls_placed": calls_placed,
+        "slots_filled": slots_filled,
+    }
+    fs.collection("plan_runs").document(run_id).set(plan_record)
+    return {"run_id": run_id, **plan_record}

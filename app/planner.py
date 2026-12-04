@@ -76,6 +76,10 @@ def is_donor_eligible(
     if last_call is not None and (ref_day - last_call).days < min_call_cooldown_days:
         return False
 
+    skip_until = _parse_date(donor.skip_until)
+    if skip_until is not None and ref_day < skip_until:
+        return False
+
     return True
 
 
